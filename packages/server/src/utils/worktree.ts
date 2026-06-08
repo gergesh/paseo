@@ -43,6 +43,12 @@ const READ_ONLY_GIT_ENV = {
 export interface WorktreeConfig {
   branchName: string;
   worktreePath: string;
+  /**
+   * jj workspace name when the worktree was provisioned via the jj backend.
+   * Lets `create_agent` surface a referenceable `"<name>@"` revset and tag the
+   * agent with the `paseo.jj-workspace` label. The git backend never sets it.
+   */
+  workspaceName?: string;
 }
 
 export interface WorktreeRuntimeEnv {

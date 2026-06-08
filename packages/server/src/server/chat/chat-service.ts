@@ -64,6 +64,13 @@ interface Waiter {
   timeout: ReturnType<typeof setTimeout> | null;
 }
 
+interface InboxWaiter {
+  agentId: string;
+  afterCursor: string | null;
+  resolve: (messages: ChatMessage[]) => void;
+  timeout: ReturnType<typeof setTimeout> | null;
+}
+
 export interface CreateChatRoomInput {
   name: string;
   purpose?: string | null;
@@ -117,6 +124,7 @@ export class FileBackedChatService {
   private readonly messagesByRoomId = new Map<string, ChatMessage[]>();
   private persistQueue: Promise<void> = Promise.resolve();
   private readonly waitersByRoomId = new Map<string, Set<Waiter>>();
+  private readonly inboxWaiters = new Set<InboxWaiter>();
   private readonly readCursors = new Map<string, string>();
 
   constructor(options: { paseoHome: string; logger: pino.Logger }) {
@@ -205,6 +213,46 @@ export class FileBackedChatService {
     return limit === 0 || matched.length <= limit ? matched : matched.slice(matched.length - limit);
   }
 
+  async waitForInbox(input: {
+    agentId: string;
+    afterCursor?: string;
+    timeoutMs?: number;
+  }): Promise<ChatMessage[]> {
+    await this.load();
+    const agentId = input.agentId.trim();
+    const afterCursor = trimToNull(input.afterCursor);
+    const timeoutMs = Math.max(0, Math.floor(input.timeoutMs ?? 0));
+
+    const existing = await this.listInbox({ agentId, since: afterCursor ?? undefined });
+    const fresh = afterCursor ? existing.filter((m) => m.createdAt > afterCursor) : existing;
+    if (fresh.length > 0) {
+      return fresh;
+    }
+
+    return new Promise<ChatMessage[]>((resolve, reject) => {
+      // reject is unused but keeps the executor shape consistent with
+      // waitForMessages; the resolve is idempotent via the inboxWaiters set.
+      void reject;
+      const waiter: InboxWaiter = {
+        agentId,
+        afterCursor,
+        resolve: (messages) => {
+          if (waiter.timeout) {
+            clearTimeout(waiter.timeout);
+            waiter.timeout = null;
+          }
+          this.inboxWaiters.delete(waiter);
+          resolve(messages);
+        },
+        timeout: null,
+      };
+      if (timeoutMs > 0) {
+        waiter.timeout = setTimeout(() => waiter.resolve([]), timeoutMs);
+      }
+      this.inboxWaiters.add(waiter);
+    });
+  }
+
   async inspectRoom(input: InspectChatRoomInput): Promise<InspectChatRoomResult> {
     await this.load();
     const room = this.resolveRoom(input.room);
@@ -273,6 +321,7 @@ export class FileBackedChatService {
     );
     await this.enqueuePersist();
     this.notifyWaiters(room.id);
+    this.notifyInboxWaiters(message);
     return message;
   }
 
@@ -485,6 +534,25 @@ export class FileBackedChatService {
         continue;
       }
       waiter.resolve(messages);
+    }
+  }
+
+  private notifyInboxWaiters(message: ChatMessage): void {
+    if (this.inboxWaiters.size === 0) {
+      return;
+    }
+    const room = this.rooms.get(message.roomId);
+    if (!room) {
+      return;
+    }
+    for (const waiter of Array.from(this.inboxWaiters)) {
+      if (!isAddressedTo(message, room.name, waiter.agentId)) {
+        continue;
+      }
+      if (waiter.afterCursor && message.createdAt <= waiter.afterCursor) {
+        continue;
+      }
+      waiter.resolve([message]);
     }
   }
 

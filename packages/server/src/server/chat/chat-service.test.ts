@@ -250,10 +250,38 @@ describe("listInbox", () => {
     const svc = makeService(home);
     await svc.createRoom({ name: "general" });
     await svc.dispatchMessage({ room: "general", authorAgentId: "alpha", body: "@bravo first" });
+    await new Promise((r) => setTimeout(r, 5));
     const mark = new Date().toISOString();
     await new Promise((r) => setTimeout(r, 5));
     await svc.dispatchMessage({ room: "general", authorAgentId: "alpha", body: "@bravo second" });
     const inbox = await svc.listInbox({ agentId: "bravo", since: mark });
     expect(inbox.map((m) => m.body)).toEqual(["@bravo second"]);
+  });
+});
+
+describe("waitForInbox", () => {
+  let home: string;
+  beforeEach(async () => {
+    home = await mkdtemp(path.join(tmpdir(), "paseo-chat-"));
+  });
+  afterEach(async () => {
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it("resolves when a new addressed message arrives", async () => {
+    const svc = makeService(home);
+    await svc.createRoom({ name: "general" });
+    const pending = svc.waitForInbox({ agentId: "bravo", timeoutMs: 1000 });
+    await new Promise((r) => setTimeout(r, 10));
+    await svc.dispatchMessage({ room: "general", authorAgentId: "alpha", body: "@bravo ping" });
+    const got = await pending;
+    expect(got.map((m) => m.body)).toEqual(["@bravo ping"]);
+  });
+
+  it("returns [] on timeout when nothing is addressed to me", async () => {
+    const svc = makeService(home);
+    await svc.createRoom({ name: "general" });
+    const got = await svc.waitForInbox({ agentId: "bravo", timeoutMs: 30 });
+    expect(got).toEqual([]);
   });
 });

@@ -12,14 +12,11 @@ import {
   type ChatRoom,
   type ChatRoomDetail,
 } from "@getpaseo/protocol/chat/types";
-import { dmRoomName, isAddressedTo } from "./dm-room.js";
+import { dmRoomName } from "./dm-room.js";
 
 const ChatStorePayloadSchema = z.object({
   rooms: z.array(ChatRoomSchema),
   messages: z.array(ChatMessageSchema),
-  // Optional with default keeps pre-existing rooms.json files (no readCursors)
-  // parseable — additive, back-compatible per the protocol contract.
-  readCursors: z.record(z.string(), z.string()).optional().default({}),
 });
 
 type ChatStorePayload = z.infer<typeof ChatStorePayloadSchema>;
@@ -64,13 +61,6 @@ interface Waiter {
   afterMessageId: string | null;
   resolve: (messages: ChatMessage[]) => void;
   reject: (error: Error) => void;
-  timeout: ReturnType<typeof setTimeout> | null;
-}
-
-interface InboxWaiter {
-  agentId: string;
-  afterCursor: string | null;
-  resolve: (messages: ChatMessage[]) => void;
   timeout: ReturnType<typeof setTimeout> | null;
 }
 
@@ -127,8 +117,6 @@ export class FileBackedChatService {
   private readonly messagesByRoomId = new Map<string, ChatMessage[]>();
   private persistQueue: Promise<void> = Promise.resolve();
   private readonly waitersByRoomId = new Map<string, Set<Waiter>>();
-  private readonly inboxWaiters = new Set<InboxWaiter>();
-  private readonly readCursors = new Map<string, string>();
 
   constructor(options: { paseoHome: string; logger: pino.Logger }) {
     this.filePath = path.join(options.paseoHome, "chat", "rooms.json");
@@ -180,88 +168,6 @@ export class FileBackedChatService {
       return this.toRoomDetail(existing);
     }
     return this.createRoom({ name, purpose: "Direct messages" });
-  }
-
-  async listInbox(input: {
-    agentId: string;
-    since?: string;
-    limit?: number;
-    unreadOnly?: boolean;
-  }): Promise<ChatMessage[]> {
-    await this.load();
-    const agentId = input.agentId.trim();
-    const since = trimToNull(input.since);
-    const cursor = input.unreadOnly ? (this.readCursors.get(agentId) ?? null) : null;
-    const matched: ChatMessage[] = [];
-    for (const [roomId, messages] of this.messagesByRoomId) {
-      const room = this.rooms.get(roomId);
-      if (!room) {
-        continue;
-      }
-      for (const message of messages) {
-        if (!isAddressedTo(message, room.name, agentId)) {
-          continue;
-        }
-        if (since && message.createdAt < since) {
-          continue;
-        }
-        if (cursor && message.createdAt <= cursor) {
-          continue;
-        }
-        matched.push(message);
-      }
-    }
-    matched.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
-    const limit = this.normalizeLimit(input.limit);
-    return limit === 0 || matched.length <= limit ? matched : matched.slice(matched.length - limit);
-  }
-
-  async waitForInbox(input: {
-    agentId: string;
-    afterCursor?: string;
-    timeoutMs?: number;
-  }): Promise<ChatMessage[]> {
-    await this.load();
-    const agentId = input.agentId.trim();
-    const afterCursor = trimToNull(input.afterCursor);
-    const timeoutMs = Math.max(0, Math.floor(input.timeoutMs ?? 0));
-
-    const existing = await this.listInbox({ agentId, since: afterCursor ?? undefined });
-    const fresh = afterCursor ? existing.filter((m) => m.createdAt > afterCursor) : existing;
-    if (fresh.length > 0) {
-      return fresh;
-    }
-
-    return new Promise<ChatMessage[]>((resolve, reject) => {
-      // reject is unused but keeps the executor shape consistent with
-      // waitForMessages; the resolve is idempotent via the inboxWaiters set.
-      void reject;
-      const waiter: InboxWaiter = {
-        agentId,
-        afterCursor,
-        resolve: (messages) => {
-          if (waiter.timeout) {
-            clearTimeout(waiter.timeout);
-            waiter.timeout = null;
-          }
-          this.inboxWaiters.delete(waiter);
-          resolve(messages);
-        },
-        timeout: null,
-      };
-      if (timeoutMs > 0) {
-        waiter.timeout = setTimeout(() => waiter.resolve([]), timeoutMs);
-      }
-      this.inboxWaiters.add(waiter);
-    });
-  }
-
-  async markInboxRead(input: { agentId: string; cursor?: string }): Promise<void> {
-    await this.load();
-    const agentId = input.agentId.trim();
-    const cursor = trimToNull(input.cursor) ?? new Date().toISOString();
-    this.readCursors.set(agentId, cursor);
-    await this.enqueuePersist();
   }
 
   async inspectRoom(input: InspectChatRoomInput): Promise<InspectChatRoomResult> {
@@ -332,7 +238,6 @@ export class FileBackedChatService {
     );
     await this.enqueuePersist();
     this.notifyWaiters(room.id);
-    this.notifyInboxWaiters(message);
     return message;
   }
 
@@ -434,7 +339,6 @@ export class FileBackedChatService {
 
     this.rooms.clear();
     this.messagesByRoomId.clear();
-    this.readCursors.clear();
 
     try {
       const raw = await fs.readFile(this.filePath, "utf8");
@@ -446,9 +350,6 @@ export class FileBackedChatService {
         const messages = this.messagesByRoomId.get(message.roomId) ?? [];
         messages.push(message);
         this.messagesByRoomId.set(message.roomId, messages);
-      }
-      for (const [agentId, cursor] of Object.entries(parsed.readCursors)) {
-        this.readCursors.set(agentId, cursor);
       }
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
@@ -474,7 +375,6 @@ export class FileBackedChatService {
       messages: Array.from(this.messagesByRoomId.values())
         .flat()
         .sort((left, right) => left.createdAt.localeCompare(right.createdAt)),
-      readCursors: Object.fromEntries(this.readCursors),
     };
     await writeJsonFileAtomic(this.filePath, payload);
   }
@@ -550,25 +450,6 @@ export class FileBackedChatService {
         continue;
       }
       waiter.resolve(messages);
-    }
-  }
-
-  private notifyInboxWaiters(message: ChatMessage): void {
-    if (this.inboxWaiters.size === 0) {
-      return;
-    }
-    const room = this.rooms.get(message.roomId);
-    if (!room) {
-      return;
-    }
-    for (const waiter of Array.from(this.inboxWaiters)) {
-      if (!isAddressedTo(message, room.name, waiter.agentId)) {
-        continue;
-      }
-      if (waiter.afterCursor && message.createdAt <= waiter.afterCursor) {
-        continue;
-      }
-      waiter.resolve([message]);
     }
   }
 

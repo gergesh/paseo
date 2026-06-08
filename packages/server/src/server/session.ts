@@ -2183,10 +2183,6 @@ export class Session {
         return this.handleChatReadRequest(msg);
       case "chat/wait":
         return this.handleChatWaitRequest(msg);
-      case "chat/inbox/read":
-        return this.handleChatInboxReadRequest(msg);
-      case "chat/inbox/wait":
-        return this.handleChatInboxWaitRequest(msg);
       case "chat/dm":
         return this.handleChatDmRequest(msg);
       case "loop/run":
@@ -8874,60 +8870,6 @@ export class Session {
       });
       this.emit({
         type: "chat/wait/response",
-        payload: {
-          requestId: request.requestId,
-          messages,
-          timedOut: messages.length === 0,
-          error: null,
-        },
-      });
-    } catch (error) {
-      this.emitChatRpcError(request, error);
-    }
-  }
-
-  private async handleChatInboxReadRequest(
-    request: Extract<SessionInboundMessage, { type: "chat/inbox/read" }>,
-  ): Promise<void> {
-    try {
-      const messages = await this.chatService.listInbox({
-        agentId: request.agentId,
-        limit: request.limit,
-        since: request.since,
-        unreadOnly: request.unreadOnly,
-      });
-      const lastMessage = messages[messages.length - 1];
-      if (lastMessage) {
-        // Reading advances unread state so --unread reflects what was seen.
-        await this.chatService.markInboxRead({
-          agentId: request.agentId,
-          cursor: lastMessage.createdAt,
-        });
-      }
-      this.emit({
-        type: "chat/inbox/read/response",
-        payload: {
-          requestId: request.requestId,
-          messages,
-          error: null,
-        },
-      });
-    } catch (error) {
-      this.emitChatRpcError(request, error);
-    }
-  }
-
-  private async handleChatInboxWaitRequest(
-    request: Extract<SessionInboundMessage, { type: "chat/inbox/wait" }>,
-  ): Promise<void> {
-    try {
-      const messages = await this.chatService.waitForInbox({
-        agentId: request.agentId,
-        afterCursor: request.afterCursor,
-        timeoutMs: request.timeoutMs,
-      });
-      this.emit({
-        type: "chat/inbox/wait/response",
         payload: {
           requestId: request.requestId,
           messages,

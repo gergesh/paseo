@@ -394,14 +394,6 @@ type ChatDeletePayload = Extract<
 type ChatPostPayload = Extract<SessionOutboundMessage, { type: "chat/post/response" }>["payload"];
 type ChatReadPayload = Extract<SessionOutboundMessage, { type: "chat/read/response" }>["payload"];
 type ChatWaitPayload = Extract<SessionOutboundMessage, { type: "chat/wait/response" }>["payload"];
-type ChatInboxReadPayload = Extract<
-  SessionOutboundMessage,
-  { type: "chat/inbox/read/response" }
->["payload"];
-type ChatInboxWaitPayload = Extract<
-  SessionOutboundMessage,
-  { type: "chat/inbox/wait/response" }
->["payload"];
 type ChatDmPayload = Extract<SessionOutboundMessage, { type: "chat/dm/response" }>["payload"];
 type LoopRunPayload = Extract<SessionOutboundMessage, { type: "loop/run/response" }>["payload"];
 type LoopListPayload = Extract<SessionOutboundMessage, { type: "loop/list/response" }>["payload"];
@@ -541,19 +533,6 @@ export interface ReadChatMessagesOptions {
 export interface WaitForChatMessagesOptions {
   room: string;
   afterMessageId?: string | null;
-  timeoutMs?: number;
-  requestId?: string;
-}
-export interface ReadChatInboxOptions {
-  agentId: string;
-  limit?: number;
-  since?: string;
-  unreadOnly?: boolean;
-  requestId?: string;
-}
-export interface WaitForChatInboxOptions {
-  agentId: string;
-  afterCursor?: string;
   timeoutMs?: number;
   requestId?: string;
 }
@@ -4106,35 +4085,6 @@ export class DaemonClient {
         ...(typeof options.timeoutMs === "number" ? { timeoutMs: options.timeoutMs } : {}),
       },
       responseType: "chat/wait/response",
-      timeout: (options.timeoutMs ?? 0) + 10000,
-    });
-  }
-
-  async readChatInbox(options: ReadChatInboxOptions): Promise<ChatInboxReadPayload> {
-    return this.sendCorrelatedSessionRequest({
-      requestId: options.requestId,
-      message: {
-        type: "chat/inbox/read",
-        agentId: options.agentId,
-        ...(typeof options.limit === "number" ? { limit: options.limit } : {}),
-        ...(options.since ? { since: options.since } : {}),
-        ...(options.unreadOnly ? { unreadOnly: options.unreadOnly } : {}),
-      },
-      responseType: "chat/inbox/read/response",
-      timeout: 10000,
-    });
-  }
-
-  async waitForChatInbox(options: WaitForChatInboxOptions): Promise<ChatInboxWaitPayload> {
-    return this.sendCorrelatedSessionRequest({
-      requestId: options.requestId,
-      message: {
-        type: "chat/inbox/wait",
-        agentId: options.agentId,
-        ...(options.afterCursor ? { afterCursor: options.afterCursor } : {}),
-        ...(typeof options.timeoutMs === "number" ? { timeoutMs: options.timeoutMs } : {}),
-      },
-      responseType: "chat/inbox/wait/response",
       timeout: (options.timeoutMs ?? 0) + 10000,
     });
   }

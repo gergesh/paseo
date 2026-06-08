@@ -52,7 +52,7 @@ export function createDeferredDeliveryCoordinator(
     const obj = entry.count === 1 ? "it" : "them";
     void sendPrompt(
       agentId,
-      `You have ${entry.count} new ${noun} addressed to you. Run \`paseo chat inbox\` to read ${obj}.`,
+      `You have ${entry.count} new ${noun} addressed to you in chat. Run \`paseo chat read <room>\` to read ${obj}.`,
     ).catch((error) => logger.warn({ err: error, agentId }, "deferred chat delivery failed"));
   }
 
@@ -91,7 +91,7 @@ export function createDeferredDeliveryCoordinator(
       }
       const snapshot = agentManager.getAgent(agentId);
       if (!snapshot || snapshot.lifecycle === "closed") {
-        return; // not deliverable now; stays in the inbox to be pulled
+        return; // not deliverable now; the message stays in its room to be read later
       }
       if (snapshot.lifecycle === "running") {
         scheduleOnIdle(agentId);

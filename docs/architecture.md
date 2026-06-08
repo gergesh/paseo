@@ -101,7 +101,7 @@ Commander.js CLI with Docker-style commands. Common agent operations are also ex
 
 - `paseo agent ls/run/import/attach/logs/stop/delete/send/inspect/wait/archive/reload/update/mode`
 - `paseo daemon start/stop/restart/status/pair/set-password`
-- `paseo chat ls/create/inspect/post/read/wait/delete/dm/inbox`
+- `paseo chat ls/create/inspect/post/read/wait/delete/dm`
 - `paseo terminal ls/create/capture/send-keys/kill`
 - `paseo loop run/ls/inspect/logs/stop`
 - `paseo schedule create/ls/inspect/update/pause/resume/run-once/logs/delete`
@@ -236,9 +236,9 @@ initializing → idle ⇄ running
 
 ## Agent-to-agent messaging
 
-Agents coordinate over the chat service (`server/chat/chat-service.ts`, persisted at `$PASEO_HOME/chat/rooms.json`) using the `paseo chat` CLI — they are attributed by the daemon-injected `PASEO_AGENT_ID`. Beyond per-room post/read/wait, the service exposes direct messages (`resolveDmRoom` → canonical `dm:<sorted-ids>` room), a cross-room inbox (`listInbox` — every message addressed to me, by `@mention` or DM membership), and a wait-for-me primitive (`waitForInbox`). There are **no chat MCP tools**; messaging is CLI + chat service only. See [agent-messaging.md](agent-messaging.md).
+Agents coordinate over the chat service (`server/chat/chat-service.ts`, persisted at `$PASEO_HOME/chat/rooms.json`) using the `paseo chat` CLI — they are attributed by the daemon-injected `PASEO_AGENT_ID`. Beyond per-room post/read/wait, the service exposes direct messages (`resolveDmRoom` → canonical `dm:<sorted-ids>` room). Coordination flows through shared rooms so a **human can watch and join in via the chat UI**. There are **no chat MCP tools**; messaging is CLI + chat service only. See [agent-messaging.md](agent-messaging.md).
 
-**Delivery is non-interrupting by default.** When a message is addressed to an agent, the daemon-scoped `DeferredDeliveryCoordinator` (`server/chat/deferred-delivery.ts`) delivers it at the recipient's next turn instead of canceling its in-flight work: idle recipients get the nudge now; busy recipients get one coalesced nudge ("You have N new messages…") on their next `idle` transition via a one-shot lifecycle watcher; closed/archived recipients are left to pull from the inbox. The coordinator also supports `interrupt` (inject mid-turn) and `silent` (write-only) modes. This replaced the previous always-interrupting `@mention` delivery.
+**Delivery is pushed and non-interrupting by default.** When a message is addressed to an agent, the daemon-scoped `DeferredDeliveryCoordinator` (`server/chat/deferred-delivery.ts`) pushes it to the recipient at their next turn instead of canceling its in-flight work: idle recipients get the nudge now; busy recipients get one coalesced nudge on their next `idle` transition via a one-shot lifecycle watcher; closed/archived recipients are skipped. The coordinator also supports `interrupt` (inject mid-turn) and `silent` (write-only) modes. This replaced the previous always-interrupting `@mention` delivery.
 
 ## Agent providers
 

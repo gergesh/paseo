@@ -12,8 +12,6 @@ import {
   ChatPostRequestSchema,
   ChatReadRequestSchema,
   ChatWaitRequestSchema,
-  ChatInboxReadRequestSchema,
-  ChatInboxWaitRequestSchema,
   ChatDmRequestSchema,
   ChatCreateResponseSchema,
   ChatListResponseSchema,
@@ -22,8 +20,6 @@ import {
   ChatPostResponseSchema,
   ChatReadResponseSchema,
   ChatWaitResponseSchema,
-  ChatInboxReadResponseSchema,
-  ChatInboxWaitResponseSchema,
   ChatDmResponseSchema,
 } from "./chat/rpc-schemas.js";
 import {
@@ -1960,8 +1956,6 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ChatPostRequestSchema,
   ChatReadRequestSchema,
   ChatWaitRequestSchema,
-  ChatInboxReadRequestSchema,
-  ChatInboxWaitRequestSchema,
   ChatDmRequestSchema,
   ScheduleCreateRequestSchema,
   ScheduleListRequestSchema,
@@ -3819,8 +3813,6 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ChatPostResponseSchema,
   ChatReadResponseSchema,
   ChatWaitResponseSchema,
-  ChatInboxReadResponseSchema,
-  ChatInboxWaitResponseSchema,
   ChatDmResponseSchema,
   ScheduleCreateResponseSchema,
   ScheduleListResponseSchema,
@@ -3935,8 +3927,6 @@ export type ChatDeleteResponse = z.infer<typeof ChatDeleteResponseSchema>;
 export type ChatPostResponse = z.infer<typeof ChatPostResponseSchema>;
 export type ChatReadResponse = z.infer<typeof ChatReadResponseSchema>;
 export type ChatWaitResponse = z.infer<typeof ChatWaitResponseSchema>;
-export type ChatInboxReadResponse = z.infer<typeof ChatInboxReadResponseSchema>;
-export type ChatInboxWaitResponse = z.infer<typeof ChatInboxWaitResponseSchema>;
 export type ChatDmResponse = z.infer<typeof ChatDmResponseSchema>;
 export type ScheduleCreateResponse = z.infer<typeof ScheduleCreateResponseSchema>;
 export type ScheduleListResponse = z.infer<typeof ScheduleListResponseSchema>;
@@ -4001,8 +3991,6 @@ export type ChatDeleteRequest = z.infer<typeof ChatDeleteRequestSchema>;
 export type ChatPostRequest = z.infer<typeof ChatPostRequestSchema>;
 export type ChatReadRequest = z.infer<typeof ChatReadRequestSchema>;
 export type ChatWaitRequest = z.infer<typeof ChatWaitRequestSchema>;
-export type ChatInboxReadRequest = z.infer<typeof ChatInboxReadRequestSchema>;
-export type ChatInboxWaitRequest = z.infer<typeof ChatInboxWaitRequestSchema>;
 export type ChatDmRequest = z.infer<typeof ChatDmRequestSchema>;
 export type ScheduleCreateRequest = z.infer<typeof ScheduleCreateRequestSchema>;
 export type ScheduleListRequest = z.infer<typeof ScheduleListRequestSchema>;

@@ -109,7 +109,7 @@ Commander.js CLI with Docker-style commands. Common agent operations are also ex
 
 - `paseo agent ls/run/import/attach/logs/stop/delete/send/inspect/wait/archive/reload/update/mode`
 - `paseo daemon start/stop/restart/status/pair/set-password`
-- `paseo chat ls/create/inspect/post/read/wait/delete`
+- `paseo chat ls/create/inspect/post/read/wait/delete/dm`
 - `paseo terminal ls/create/capture/send-keys/kill`
 - `paseo loop run/ls/inspect/logs/stop`
 - `paseo schedule create/ls/inspect/update/pause/resume/run-once/logs/delete`
@@ -241,6 +241,12 @@ initializing → idle ⇄ running
 - Timeline row `timestamp` values are canonical daemon-owned timestamps. Providers may supply original replay timestamps, but clients must not guess timestamp trust or hide time UI based on local clock heuristics.
 - Events stream to connected clients in real time; correctness is backed by authoritative timeline fetches and paged-to-completion catch-up.
 - Agent state persists to `$PASEO_HOME/agents/{cwd-with-dashes}/{agent-id}.json` (timeline rows live alongside the record)
+
+## Agent-to-agent messaging
+
+Agents coordinate over the chat service (`server/chat/chat-service.ts`, persisted at `$PASEO_HOME/chat/rooms.json`) using the `paseo chat` CLI — they are attributed by the daemon-injected `PASEO_AGENT_ID`. Beyond per-room post/read/wait, the service exposes direct messages (`resolveDmRoom` → canonical `dm:<sorted-ids>` room). Coordination flows through shared rooms so a **human can watch and join in via the chat UI**. There are **no chat MCP tools**; messaging is CLI + chat service only. See [agent-messaging.md](agent-messaging.md).
+
+**Delivery is pushed and non-interrupting by default.** When a message is addressed to an agent — via chat `@mention`/`dm` or the `send_agent_prompt` MCP tool — the daemon-scoped `DeferredDeliveryCoordinator` (`server/agent/deferred-delivery.ts`) pushes it to the recipient at their next turn instead of canceling its in-flight work: idle recipients get it now; busy recipients get it on their next `idle` transition via a lifecycle watcher (chat coalesces into one nudge; raw prompts queue FIFO, one per idle); closed/archived recipients are skipped. The coordinator exposes `deliver` (chat, system-wrapped) and `deliverPrompt` (raw prompt), plus `interrupt` (inject mid-turn) and `silent` (write-only) modes. Both chat and `send_agent_prompt` share this one path; `send_agent_prompt`'s `interrupt: true` is the opt-in preempt. This replaced the previous split where `@mention` deferred but `send_agent_prompt` always interrupted.
 
 ## Agent providers
 

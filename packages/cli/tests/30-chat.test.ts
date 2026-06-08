@@ -71,6 +71,30 @@ try {
   }
 
   {
+    console.log("Test 2b: chat dm works");
+    const alice = "00000000-0000-4000-8000-0000000002a1";
+    const bob = "00000000-0000-4000-8000-0000000002b2";
+
+    // Alice DMs Bob; the recipient is auto-mentioned in the canonical DM room.
+    const dm = await ctx.paseo(["chat", "dm", bob, "ping over dm"], {
+      env: { PASEO_AGENT_ID: alice },
+    });
+    assert.strictEqual(dm.exitCode, 0, dm.stderr);
+    assert(dm.stdout.includes("ping over dm"), dm.stdout);
+
+    // The DM lands in the canonical, order-independent DM room with Bob mentioned.
+    const dmRoom = `dm:${[alice, bob].sort().join("+")}`;
+    const read = await ctx.paseo(["chat", "read", dmRoom, "--json"]);
+    assert.strictEqual(read.exitCode, 0, read.stderr);
+    const rows = JSON.parse(read.stdout);
+    assert(
+      rows.some((r: { body: string }) => r.body.includes("ping over dm")),
+      read.stdout,
+    );
+    console.log("chat dm works\n");
+  }
+
+  {
     console.log("Test 3: duplicate room create fails");
     const duplicate = await ctx.paseo(["chat", "create", "coord-room"]);
     assert.notStrictEqual(duplicate.exitCode, 0, "duplicate create should fail");

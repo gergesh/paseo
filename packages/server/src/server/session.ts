@@ -63,7 +63,6 @@ import {
 } from "./persistence-hooks.js";
 import { ensureAgentLoaded } from "./agent/agent-loading.js";
 import {
-  formatSystemNotificationPrompt,
   sendPromptToAgent,
   waitForAgentRunStartWithTimeout,
   unarchiveAgentState,
@@ -221,6 +220,7 @@ import {
   parseMentionAgentIds,
 } from "./chat/chat-service.js";
 import { notifyChatMentions, prepareChatMentionFanout } from "./chat/chat-mentions.js";
+import type { DeferredDeliveryCoordinator } from "./agent/deferred-delivery.js";
 import { LoopService } from "./loop-service.js";
 import { ScheduleService } from "./schedule/service.js";
 import { execCommand } from "../utils/spawn.js";
@@ -513,6 +513,20 @@ class SessionRequestError extends Error {
   }
 }
 
+/**
+ * Ensure a DM body @-mentions its recipient so addressed-message delivery
+ * fires. Idempotent: if the recipient is already mentioned, the body is
+ * returned unchanged.
+ */
+function appendMention(body: string, recipientAgentId: string): string {
+  const trimmed = body.trim();
+  if (parseMentionAgentIds(trimmed).includes(recipientAgentId.trim())) {
+    return trimmed;
+  }
+  const mention = `@${recipientAgentId.trim()}`;
+  return trimmed.length > 0 ? `${trimmed} ${mention}` : mention;
+}
+
 const PCM_SAMPLE_RATE = 16000;
 const PCM_CHANNELS = 1;
 const PCM_BITS_PER_SAMPLE = 16;
@@ -565,6 +579,7 @@ export interface SessionOptions {
   projectRegistry: ProjectRegistry;
   workspaceRegistry: WorkspaceRegistry;
   chatService: FileBackedChatService;
+  deferredDelivery: DeferredDeliveryCoordinator;
   scheduleService: ScheduleService;
   loopService: LoopService;
   checkoutDiffManager: CheckoutDiffManager;
@@ -771,6 +786,7 @@ export class Session {
   private readonly projectRegistry: ProjectRegistry;
   private readonly workspaceRegistry: WorkspaceRegistry;
   private readonly chatService: FileBackedChatService;
+  private readonly deferredDelivery: DeferredDeliveryCoordinator;
   private readonly scheduleService: ScheduleService;
   private readonly loopService: LoopService;
   private readonly checkoutDiffManager: CheckoutDiffManager;
@@ -845,6 +861,7 @@ export class Session {
       projectRegistry,
       workspaceRegistry,
       chatService,
+      deferredDelivery,
       scheduleService,
       loopService,
       checkoutDiffManager,
@@ -894,6 +911,7 @@ export class Session {
     this.projectRegistry = projectRegistry;
     this.workspaceRegistry = workspaceRegistry;
     this.chatService = chatService;
+    this.deferredDelivery = deferredDelivery;
     this.scheduleService = scheduleService;
     this.loopService = loopService;
     this.checkoutDiffManager = checkoutDiffManager;
@@ -2165,6 +2183,8 @@ export class Session {
         return this.handleChatReadRequest(msg);
       case "chat/wait":
         return this.handleChatWaitRequest(msg);
+      case "chat/dm":
+        return this.handleChatDmRequest(msg);
       case "loop/run":
         return this.handleLoopRunRequest(msg);
       case "loop/list":
@@ -8806,14 +8826,9 @@ export class Session {
         prepared: fanout.prepared,
         resolveAgentIdentifier: (identifier) => this.resolveAgentIdentifier(identifier),
         sendAgentMessage: async (agentId, text) => {
-          await sendPromptToAgent({
-            agentManager: this.agentManager,
-            agentStorage: this.agentStorage,
-            agentId,
-            prompt: formatSystemNotificationPrompt(text),
-            unarchive: false,
-            logger: this.sessionLogger,
-          });
+          // Default mention delivery is non-interrupting: deliver at the
+          // recipient's next turn instead of canceling its in-flight work.
+          await this.deferredDelivery.deliver({ agentId, text, mode: "deferred" });
         },
       });
     } catch (error) {
@@ -8860,6 +8875,58 @@ export class Session {
           messages,
           timedOut: messages.length === 0,
           error: null,
+        },
+      });
+    } catch (error) {
+      this.emitChatRpcError(request, error);
+    }
+  }
+
+  private async handleChatDmRequest(
+    request: Extract<SessionInboundMessage, { type: "chat/dm" }>,
+  ): Promise<void> {
+    try {
+      const room = await this.chatService.resolveDmRoom(request.fromAgentId, request.toAgentId);
+      // Ensure the recipient is @-mentioned so addressed-message delivery fires.
+      const body = appendMention(request.body, request.toAgentId);
+      const mentionAgentIds = parseMentionAgentIds(body);
+      const storedAgents = await this.agentStorage.list();
+      const liveAgents = this.agentManager.listAgents();
+      const fanout = await prepareChatMentionFanout({
+        authorAgentId: request.fromAgentId,
+        mentionAgentIds,
+        storedAgents,
+        liveAgents,
+        listRoomPosterAgentIds: () => this.chatService.listRoomPosterAgentIds({ room: room.id }),
+      });
+      if (!fanout.ok) {
+        throw new ChatServiceError("chat_mention_fanout_limit_exceeded", fanout.error);
+      }
+      const message = await this.chatService.dispatchMessage({
+        room: room.id,
+        authorAgentId: request.fromAgentId,
+        body,
+      });
+      this.emit({
+        type: "chat/dm/response",
+        payload: {
+          requestId: request.requestId,
+          message,
+          error: null,
+        },
+      });
+      void notifyChatMentions({
+        room: room.id,
+        authorAgentId: request.fromAgentId,
+        body: message.body,
+        mentionAgentIds: message.mentionAgentIds,
+        logger: this.sessionLogger,
+        storedAgents,
+        liveAgents,
+        prepared: fanout.prepared,
+        resolveAgentIdentifier: (identifier) => this.resolveAgentIdentifier(identifier),
+        sendAgentMessage: async (agentId, text) => {
+          await this.deferredDelivery.deliver({ agentId, text, mode: "deferred" });
         },
       });
     } catch (error) {

@@ -114,3 +114,20 @@ export const ChatWaitResponseSchema = z.object({
     error: z.string().nullable(),
   }),
 });
+
+export const ChatDmRequestSchema = z.object({
+  type: z.literal("chat/dm"),
+  requestId: z.string(),
+  fromAgentId: z.string(),
+  toAgentId: z.string(),
+  body: z.string(),
+});
+
+export const ChatDmResponseSchema = z.object({
+  type: z.literal("chat/dm/response"),
+  payload: z.object({
+    requestId: z.string(),
+    message: ChatMessageSchema.nullable(),
+    error: z.string().nullable(),
+  }),
+});

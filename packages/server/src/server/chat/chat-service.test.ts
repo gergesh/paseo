@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, test } from "vitest";
 import { mkdtemp, readFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -9,6 +9,10 @@ import {
   parseMentionAgentIds,
   type PostChatMessageInput,
 } from "./chat-service.js";
+
+function makeService(home: string): FileBackedChatService {
+  return new FileBackedChatService({ paseoHome: home, logger: pino({ level: "silent" }) });
+}
 
 describe("FileBackedChatService", () => {
   let paseoHome: string;
@@ -187,5 +191,24 @@ describe("FileBackedChatService", () => {
       ),
     ).toEqual(["agent-a", "agent_b", "everyone"]);
     expect(parseMentionAgentIds("email@example.com is not a mention")).toEqual([]);
+  });
+});
+
+describe("resolveDmRoom", () => {
+  let home: string;
+  beforeEach(async () => {
+    home = await mkdtemp(path.join(tmpdir(), "paseo-chat-"));
+  });
+  afterEach(async () => {
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it("creates a canonical DM room once and returns it for either order", async () => {
+    const svc = makeService(home);
+    const a = await svc.resolveDmRoom("alpha", "bravo");
+    const b = await svc.resolveDmRoom("bravo", "alpha");
+    expect(a.id).toBe(b.id);
+    expect(a.name).toBe("dm:alpha+bravo");
+    expect((await svc.listRooms()).filter((r) => r.name === "dm:alpha+bravo")).toHaveLength(1);
   });
 });

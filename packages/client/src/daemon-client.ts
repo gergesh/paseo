@@ -394,6 +394,7 @@ type ChatDeletePayload = Extract<
 type ChatPostPayload = Extract<SessionOutboundMessage, { type: "chat/post/response" }>["payload"];
 type ChatReadPayload = Extract<SessionOutboundMessage, { type: "chat/read/response" }>["payload"];
 type ChatWaitPayload = Extract<SessionOutboundMessage, { type: "chat/wait/response" }>["payload"];
+type ChatDmPayload = Extract<SessionOutboundMessage, { type: "chat/dm/response" }>["payload"];
 type LoopRunPayload = Extract<SessionOutboundMessage, { type: "loop/run/response" }>["payload"];
 type LoopListPayload = Extract<SessionOutboundMessage, { type: "loop/list/response" }>["payload"];
 type LoopInspectPayload = Extract<
@@ -533,6 +534,12 @@ export interface WaitForChatMessagesOptions {
   room: string;
   afterMessageId?: string | null;
   timeoutMs?: number;
+  requestId?: string;
+}
+export interface PostChatDmOptions {
+  fromAgentId: string;
+  toAgentId: string;
+  body: string;
   requestId?: string;
 }
 export interface RunLoopOptions {
@@ -4079,6 +4086,20 @@ export class DaemonClient {
       },
       responseType: "chat/wait/response",
       timeout: (options.timeoutMs ?? 0) + 10000,
+    });
+  }
+
+  async postChatDm(options: PostChatDmOptions): Promise<ChatDmPayload> {
+    return this.sendCorrelatedSessionRequest({
+      requestId: options.requestId,
+      message: {
+        type: "chat/dm",
+        fromAgentId: options.fromAgentId,
+        toAgentId: options.toAgentId,
+        body: options.body,
+      },
+      responseType: "chat/dm/response",
+      timeout: 10000,
     });
   }
 

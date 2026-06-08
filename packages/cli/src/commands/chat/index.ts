@@ -8,6 +8,7 @@ import { runDeleteCommand } from "./delete.js";
 import { runPostCommand } from "./post.js";
 import { runReadCommand } from "./read.js";
 import { runWaitCommand } from "./wait.js";
+import { runDmCommand } from "./dm.js";
 
 export function createChatCommand(): Command {
   const chat = new Command("chat").description("Manage chat rooms for agent coordination");
@@ -64,6 +65,14 @@ export function createChatCommand(): Command {
       .argument("<name-or-id>", "Room name or ID")
       .option("--timeout <duration>", "Maximum wait time"),
   ).action(withOutput(runWaitCommand));
+
+  addJsonAndDaemonHostOptions(
+    chat
+      .command("dm")
+      .description("Send a direct message to another agent")
+      .argument("<agent-id-or-name>", "Recipient agent ID or name")
+      .argument("<message>", "Message body"),
+  ).action(withOutput(runDmCommand));
 
   return chat;
 }

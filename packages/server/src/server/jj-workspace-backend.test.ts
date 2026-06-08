@@ -3,9 +3,11 @@ import { promises as fs } from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { promisify } from "node:util";
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { JJ_WORKSPACE_LABEL } from "@getpaseo/protocol/agent-labels";
 import { runJjCommand } from "../utils/jj.js";
 import { createJjWorkspaceBackend } from "./jj-workspace-backend.js";
+import { archivePaseoWorktree } from "./paseo-worktree-archive-service.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -67,5 +69,52 @@ describe("JjWorkspaceBackend", () => {
     await expect(fs.stat(result.worktreePath)).rejects.toThrow();
     const list = await runJjCommand(["workspace", "list"], { cwd: repo });
     expect(list.stdout).not.toContain("bold-owl");
+  });
+
+  it("archive of a jj-workspace agent forgets the workspace and removes the directory", async () => {
+    const backend = createJjWorkspaceBackend();
+    const created = await backend.create({
+      cwd: repo,
+      worktreeSlug: "keen-lynx",
+      source: { kind: "branch-off", baseBranch: "main", branchName: "keen-lynx" },
+      runSetup: false,
+      paseoHome: home,
+    });
+
+    const agent = {
+      id: "agent-keen-lynx",
+      cwd: created.worktreePath,
+      labels: { [JJ_WORKSPACE_LABEL]: "keen-lynx" },
+    };
+
+    await archivePaseoWorktree(
+      {
+        paseoHome: home,
+        github: { invalidate: vi.fn() } as never,
+        workspaceGitService: { getSnapshot: vi.fn().mockResolvedValue(undefined) } as never,
+        agentManager: {
+          listAgents: () => [agent],
+          archiveAgent: vi.fn().mockResolvedValue(undefined),
+          archiveSnapshot: vi.fn().mockResolvedValue(undefined),
+        } as never,
+        agentStorage: { list: async () => [] } as never,
+        archiveWorkspaceRecord: vi.fn().mockResolvedValue(undefined),
+        emitWorkspaceUpdatesForWorkspaceIds: vi.fn().mockResolvedValue(undefined),
+        markWorkspaceArchiving: vi.fn(),
+        clearWorkspaceArchiving: vi.fn(),
+        isPathWithinRoot: (root, candidate) => candidate.startsWith(root),
+        killTerminalsUnderPath: vi.fn().mockResolvedValue(undefined),
+      },
+      {
+        targetPath: created.worktreePath,
+        repoRoot: repo,
+        paseoHome: home,
+        requestId: "test:archive",
+      } as never,
+    );
+
+    await expect(fs.stat(created.worktreePath)).rejects.toThrow();
+    const list = await runJjCommand(["workspace", "list"], { cwd: repo });
+    expect(list.stdout).not.toContain("keen-lynx");
   });
 });

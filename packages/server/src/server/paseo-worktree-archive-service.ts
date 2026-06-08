@@ -1,9 +1,12 @@
 import type { Logger } from "pino";
+import { basename } from "node:path";
 
+import { JJ_WORKSPACE_LABEL } from "@getpaseo/protocol/agent-labels";
 import type { AgentManager } from "./agent/agent-manager.js";
 import type { AgentStorage, StoredAgentRecord } from "./agent/agent-storage.js";
 import type { WorkspaceGitService } from "./workspace-git-service.js";
 import { normalizeWorkspaceId as normalizePersistedWorkspaceId } from "./workspace-registry-model.js";
+import { resolveWorkspaceBackend } from "./workspace-backend.js";
 import type { GitHubService } from "../services/github-service.js";
 import {
   deletePaseoWorktree,
@@ -87,6 +90,10 @@ export async function archivePaseoWorktree(
     affectedWorkspaceIds.add(normalizePersistedWorkspaceId(record.cwd));
   }
 
+  // jj workspace name to forget on cleanup, sourced from the agent's
+  // paseo.jj-workspace label (set by create_agent). Stays undefined for git.
+  const jjWorkspaceName = resolveJjWorkspaceName(liveAgents, matchingStoredRecords);
+
   const affectedWorkspaceIdList = Array.from(affectedWorkspaceIds);
   dependencies.markWorkspaceArchiving(affectedWorkspaceIdList, new Date().toISOString());
 
@@ -113,12 +120,13 @@ export async function archivePaseoWorktree(
 
     let teardownError: WorktreeTeardownError | null = null;
     try {
-      await deletePaseoWorktree({
-        cwd: options.repoRoot,
-        worktreePath: targetPath,
+      await removePaseoWorktreeForBackend({
+        repoRoot: options.repoRoot,
+        targetPath,
+        jjWorkspaceName,
         worktreesRoot: options.worktreesRoot,
-        paseoHome: dependencies.paseoHome,
         worktreesBaseRoot: options.worktreesBaseRoot ?? dependencies.worktreesRoot,
+        paseoHome: dependencies.paseoHome,
       });
     } catch (error) {
       if (error instanceof WorktreeTeardownError) {
@@ -174,6 +182,60 @@ export async function archivePaseoWorktree(
   }
 
   return Array.from(archivedAgents);
+}
+
+/** First non-empty `paseo.jj-workspace` label across the agents matched for archive. */
+function resolveJjWorkspaceName(
+  liveAgents: ReadonlyArray<{ labels?: Record<string, string> }>,
+  storedRecords: ReadonlyArray<{ labels?: Record<string, string> }>,
+): string | undefined {
+  for (const source of [...liveAgents, ...storedRecords]) {
+    const name = source.labels?.[JJ_WORKSPACE_LABEL];
+    if (name) {
+      return name;
+    }
+  }
+  return undefined;
+}
+
+/**
+ * Remove a Paseo worktree/workspace through the VCS backend selected for its repo.
+ *
+ * jj workspaces have no `.git`, so git worktree removal does not apply and would
+ * leave a stale `jj workspace list` entry. Route through the jj backend (forget +
+ * rmdir) when the repo is jj-managed; otherwise keep the byte-for-byte git removal
+ * path. The git fallback is also used when the repo root is unknown.
+ */
+async function removePaseoWorktreeForBackend(params: {
+  repoRoot: string | null;
+  targetPath: string;
+  jjWorkspaceName: string | undefined;
+  worktreesRoot?: string;
+  worktreesBaseRoot?: string;
+  paseoHome?: string;
+}): Promise<void> {
+  const backend = params.repoRoot
+    ? await resolveWorkspaceBackend({ repoRoot: params.repoRoot, configBackend: "auto" })
+    : null;
+
+  if (backend?.kind === "jj" && params.repoRoot) {
+    await backend.remove({
+      repoRoot: params.repoRoot,
+      worktreePath: params.targetPath,
+      workspaceName: params.jjWorkspaceName ?? basename(params.targetPath),
+      paseoHome: params.paseoHome,
+      worktreesRoot: params.worktreesBaseRoot,
+    });
+    return;
+  }
+
+  await deletePaseoWorktree({
+    cwd: params.repoRoot,
+    worktreePath: params.targetPath,
+    worktreesRoot: params.worktreesRoot,
+    paseoHome: params.paseoHome,
+    worktreesBaseRoot: params.worktreesBaseRoot,
+  });
 }
 
 export async function killTerminalsUnderPath(

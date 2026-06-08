@@ -23,6 +23,8 @@ Agent-scoped `create_agent` accepts `detached: true` for agents that should stan
 
 `notifyOnFinish` defaults to `true` for agent-scoped creation because most subagents are delegated work the creating agent needs to hear back from. Set it to `false` only for truly fire-and-forget agents.
 
+**Megamerge orchestration (jj workspaces).** In a jj-managed repo, `create_agent`'s `worktree` option provisions each sub-agent into its own jj workspace and returns a `workspaceName` (also stored as the `paseo.jj-workspace` label). The orchestrator references each child's head as the revset `"<name>@"` and merges their work with plain `jj` in its own shell (`jj new childA@ childB@ …`, `jj absorb`) — there are no megamerge MCP tools and no Paseo-side merge state. Cascade-archive forgets all child workspaces (`jj workspace forget` + dir removal) when the orchestrator is archived. See [docs/jj-workspaces.md](jj-workspaces.md).
+
 ## Archive
 
 Archive is a **soft delete**: the agent record stays on disk with `archivedAt` set, the runtime is closed, and the agent disappears from active lists. Archive is **global** — it lives on the server and propagates to every connected client.

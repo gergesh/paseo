@@ -68,6 +68,15 @@ All paths are under `packages/server/src/`.
 | `server/schedule/`              | Cron-based scheduled agents                                                  |
 | `server/loop-service.ts`        | Looping agent runs that retry until an exit condition                        |
 | `server/chat/`                  | Chat rooms for agent-to-agent and human-to-agent messaging                   |
+| `server/workspace-backend.ts`   | VCS backend abstraction: git worktrees vs jj workspaces                      |
+
+**Workspace backends.** Worktree provisioning routes through a thin `WorkspaceBackend`
+abstraction (`server/workspace-backend.ts`) that wraps only the VCS create/remove primitive.
+A repo with a `.jj/` directory uses jj workspaces (`jj workspace add/forget`); everything else
+uses git worktrees, unchanged. Selection is per-repo and overridable via `paseo.json`
+(`workspaceBackend`). This is what enables the **megamerge orchestrator** pattern — one agent
+merging N sub-agents' changes with plain `jj` in its shell. See
+[docs/jj-workspaces.md](jj-workspaces.md).
 
 ### `packages/protocol` — Wire schemas and shared protocol types
 

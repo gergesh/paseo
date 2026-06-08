@@ -103,8 +103,14 @@ export function createDeferredDeliveryCoordinator(
       });
     });
 
+  /** Await the injection and let errors propagate (for synchronous "now" delivery). */
+  function injectAwait(agentId: string, input: InjectInput): Promise<void> {
+    return sendPrompt({ agentId, ...input });
+  }
+
+  /** Fire-and-forget injection: best-effort, errors logged. For chat + queued (next-idle) delivery. */
   function inject(agentId: string, input: InjectInput): void {
-    void sendPrompt({ agentId, ...input }).catch((error) =>
+    void injectAwait(agentId, input).catch((error) =>
       logger.warn({ err: error, agentId }, "deferred agent delivery failed"),
     );
   }
@@ -220,7 +226,7 @@ export function createDeferredDeliveryCoordinator(
         // genuinely gone is dropped rather than hanging a waiting caller.
         const record = await agentStorage.get(agentId);
         if (record && unarchive) {
-          inject(agentId, { kind: "prompt", prompt, sessionMode, unarchive });
+          await injectAwait(agentId, { kind: "prompt", prompt, sessionMode, unarchive });
           return { delivered: "now" };
         }
         return { delivered: "skipped" };
@@ -229,14 +235,14 @@ export function createDeferredDeliveryCoordinator(
         return { delivered: "skipped" };
       }
       if (mode === "interrupt") {
-        inject(agentId, { kind: "prompt", prompt, sessionMode, unarchive });
+        await injectAwait(agentId, { kind: "prompt", prompt, sessionMode, unarchive });
         return { delivered: "now" };
       }
       if (snapshot.lifecycle === "running") {
         queuePromptOnIdle(agentId, { prompt, sessionMode, unarchive });
         return { delivered: "queued" };
       }
-      inject(agentId, { kind: "prompt", prompt, sessionMode, unarchive }); // idle / init / error
+      await injectAwait(agentId, { kind: "prompt", prompt, sessionMode, unarchive }); // idle / init / error
       return { delivered: "now" };
     },
   };

@@ -236,4 +236,19 @@ describe("deferred delivery — deliverPrompt", () => {
     expect(result).toEqual({ delivered: "skipped" });
     expect(sent).toEqual([]);
   });
+
+  it("propagates injection errors on the now path instead of swallowing them", async () => {
+    const am = fakeAgentManager({ bravo: "idle" });
+    const coord = createDeferredDeliveryCoordinator({
+      agentManager: am as never,
+      agentStorage: {} as never,
+      logger: pino({ level: "silent" }),
+      sendPrompt: async () => {
+        throw new Error("inject boom");
+      },
+    });
+    await expect(coord.deliverPrompt({ agentId: "bravo", prompt: "x" })).rejects.toThrow(
+      "inject boom",
+    );
+  });
 });

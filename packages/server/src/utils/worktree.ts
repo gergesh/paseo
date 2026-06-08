@@ -26,6 +26,7 @@ import {
   writePaseoWorktreeRuntimeMetadata,
 } from "./worktree-metadata.js";
 import { runGitCommand } from "./run-git-command.js";
+import { isJjRepo, runJjCommand } from "./jj.js";
 import { spawnProcess } from "./spawn.js";
 import { resolvePaseoHome } from "../server/paseo-home.js";
 import { createExternalProcessEnv } from "../server/paseo-env.js";
@@ -941,6 +942,77 @@ function resolveWorktreeCreatedAtIso(worktreePath: string): string {
   }
 }
 
+/**
+ * Enumerate Paseo-managed jj workspaces, returning the same `PaseoWorktreeInfo`
+ * shape as the git path. jj workspaces are NOT git worktrees, so
+ * `git worktree list` never sees them. Paseo names each workspace after its
+ * slug and lands it at `getPaseoWorktreesRoot()/<slug>`, so we enumerate
+ * `jj workspace list`, skip the `default` workspace (the main checkout), and
+ * keep only names whose conventional directory exists under the worktrees root.
+ */
+async function listJjWorkspaces({
+  repoRoot,
+  worktreesRoot,
+}: {
+  repoRoot: string;
+  worktreesRoot: string;
+}): Promise<PaseoWorktreeInfo[]> {
+  const { stdout } = await runJjCommand(["workspace", "list", "-T", 'name ++ "\\n"'], {
+    cwd: repoRoot,
+  });
+  const names = stdout
+    .split("\n")
+    .map((line) => line.trim())
+    .filter((name) => name.length > 0 && name !== "default");
+
+  const rootPrefix = normalizePathForOwnership(worktreesRoot) + sep;
+  const entries: PaseoWorktreeInfo[] = [];
+  for (const name of names) {
+    const conventionalPath = join(worktreesRoot, name);
+    if (!existsSync(conventionalPath)) {
+      continue;
+    }
+    const normalizedPath = normalizePathForOwnership(conventionalPath);
+    if (!normalizedPath.startsWith(rootPrefix)) {
+      continue;
+    }
+    const { head, bookmark } = await resolveJjWorkspaceRefs({ repoRoot, name });
+    entries.push({
+      path: normalizedPath,
+      branchName: bookmark ?? name,
+      head,
+      createdAt: resolveWorktreeCreatedAtIso(normalizedPath),
+    });
+  }
+  return entries;
+}
+
+/** Resolve the `@` commit id and (optional) bookmark for a jj workspace. */
+async function resolveJjWorkspaceRefs({
+  repoRoot,
+  name,
+}: {
+  repoRoot: string;
+  name: string;
+}): Promise<{ head?: string; bookmark?: string }> {
+  const revset = `${name}@`;
+  const { stdout } = await runJjCommand(
+    [
+      "log",
+      "--no-graph",
+      "-r",
+      revset,
+      "-T",
+      'commit_id.short() ++ "\\n" ++ bookmarks.map(|b| b.name()).join(",")',
+    ],
+    { cwd: repoRoot },
+  );
+  const [headLine, bookmarkLine] = stdout.split("\n");
+  const head = headLine?.trim() || undefined;
+  const bookmark = bookmarkLine?.trim() || undefined;
+  return { head, bookmark };
+}
+
 export async function listPaseoWorktrees({
   cwd,
   paseoHome,
@@ -951,6 +1023,11 @@ export async function listPaseoWorktrees({
   worktreesRoot?: string;
 }): Promise<PaseoWorktreeInfo[]> {
   const projectWorktreesRoot = await getPaseoWorktreesRoot(cwd, paseoHome, worktreesRoot);
+
+  if (await isJjRepo(cwd)) {
+    return listJjWorkspaces({ repoRoot: cwd, worktreesRoot: projectWorktreesRoot });
+  }
+
   const { stdout } = await runGitCommand(["worktree", "list", "--porcelain"], {
     cwd,
     envOverlay: READ_ONLY_GIT_ENV,
@@ -980,6 +1057,17 @@ export async function resolveExistingWorktreeForSlug({
   const existingWorktree = worktrees.find((worktree) => worktree.path.endsWith(slugSuffix));
   if (!existingWorktree) {
     return null;
+  }
+
+  // A jj workspace has no `.git`, so `git branch --show-current` throws there.
+  // `listPaseoWorktrees` already resolved the bookmark (or workspace name) for
+  // jj repos, so reuse it instead of shelling out to git.
+  if (await isJjRepo(repoRoot)) {
+    const branchName = existingWorktree.branchName?.trim() || slug;
+    return {
+      branchName,
+      worktreePath: existingWorktree.path,
+    };
   }
 
   const { stdout } = await runGitCommand(["branch", "--show-current"], {

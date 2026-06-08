@@ -145,6 +145,34 @@ backend (`packages/server/src/server/paseo-worktree-archive-service.ts`). The wo
 is read from the agent's `paseo.jj-workspace` label, falling back to the workspace directory
 name. Existing cascade-archive forgets all child workspaces when the orchestrator is archived.
 
+## Listing & introspection (CLI / app)
+
+Worktree listing is jj-aware: when the repo is jj-managed (a `.jj/` at the root),
+`listPaseoWorktrees` (`packages/server/src/utils/worktree.ts`) enumerates Paseo-managed jj
+workspaces via `jj workspace list` instead of `git worktree list`. It skips the `default`
+workspace (the main checkout), keeps only workspaces whose directory exists under
+`$PASEO_HOME/worktrees/{repo-hash}/`, and returns the same `PaseoWorktreeInfo` shape as the
+git path — deriving `head` from the workspace's `@` commit and `branchName` from the bookmark
+at `<name>@` (falling back to the workspace name when no bookmark exists, since bookmarks are
+optional). The git path is unchanged for non-jj repos.
+
+Because every consumer reads through that one function, jj workspaces now surface everywhere
+the git worktrees did:
+
+- **CLI** — `paseo worktree ls` lists jj workspaces; the BRANCH column shows the bookmark or
+  the workspace name (`-` when neither resolves).
+- **`list_worktrees` MCP tool** — returns jj workspaces to orchestrator agents.
+- **App** — the same `paseo_worktree_list_request` RPC feeds the app's worktree surfaces, and
+  the archive action (`archivePaseoWorktree`) is already backend-agnostic (it does
+  `jj workspace forget` + directory removal for jj agents). Git-specific status/diff/PR UI is
+  keyed on a `.git` working copy; a secondary jj workspace has only `.jj`, so those panels
+  degrade to "not a git repo" rather than crashing. Full jj git-action parity (jj-native
+  diff/status/PR affordances) is a deliberate follow-on, not part of this listing work.
+
+Slug dedupe is jj-aware too: `resolveExistingWorktreeForSlug` no longer runs
+`git branch --show-current` (which throws in a `.git`-less jj workspace) for jj repos — it
+reuses the bookmark/workspace-name already resolved during listing.
+
 ## Gotchas
 
 - **Stale snapshots.** jj snapshots only the _current_ workspace per command, so other

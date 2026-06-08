@@ -103,7 +103,10 @@ export async function runLsCommand(
 
     const items: WorktreeListItem[] = response.worktrees.map((wt) => ({
       name: extractWorktreeName(wt.worktreePath),
-      branch: wt.branchName ?? "-",
+      // Tolerant of jj workspaces: the daemon surfaces the bookmark or the
+      // workspace name here. Coerce a missing/blank value to "-" so the column
+      // never renders empty (or crashes) for a workspace without a bookmark.
+      branch: wt.branchName?.trim() || "-",
       cwd: shortenPath(wt.worktreePath),
       agent: worktreeAgentMap.get(wt.worktreePath) ?? "-",
     }));

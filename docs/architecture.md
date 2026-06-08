@@ -116,7 +116,7 @@ Commander.js CLI with Docker-style commands. Common agent operations are also ex
 - `paseo schedule create/ls/inspect/update/pause/resume/run-once/logs/delete`
 - `paseo permit allow/deny/ls`
 - `paseo provider ls/models`
-- `paseo worktree create/ls/archive`
+- `paseo worktree create/ls/archive` (`ls` lists both git worktrees and jj workspaces)
 - `paseo speech …`
 
 Communicates with the daemon via the same WebSocket protocol as the app.

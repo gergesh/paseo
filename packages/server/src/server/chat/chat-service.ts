@@ -12,6 +12,7 @@ import {
   type ChatRoom,
   type ChatRoomDetail,
 } from "@getpaseo/protocol/chat/types";
+import { dmRoomName } from "./dm-room.js";
 
 const ChatStorePayloadSchema = z.object({
   rooms: z.array(ChatRoomSchema),
@@ -157,6 +158,16 @@ export class FileBackedChatService {
     return Array.from(this.rooms.values())
       .map((room) => this.toRoomDetail(room))
       .sort((left, right) => right.updatedAt.localeCompare(left.updatedAt));
+  }
+
+  async resolveDmRoom(agentA: string, agentB: string): Promise<ChatRoomDetail> {
+    await this.load();
+    const name = dmRoomName(agentA, agentB);
+    const existing = this.findRoomByName(name);
+    if (existing) {
+      return this.toRoomDetail(existing);
+    }
+    return this.createRoom({ name, purpose: "Direct messages" });
   }
 
   async inspectRoom(input: InspectChatRoomInput): Promise<InspectChatRoomResult> {

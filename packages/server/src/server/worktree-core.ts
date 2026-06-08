@@ -2,7 +2,7 @@ import { createNameId } from "mnemonic-id";
 
 import type { GitHubService } from "../services/github-service.js";
 import {
-  createWorktree,
+  readPaseoConfig,
   resolveExistingWorktreeForSlug,
   slugify,
   validateBranchSlug,
@@ -13,6 +13,7 @@ import {
   type ResolveWorktreeCreationIntentInput,
   type WorktreeCreationIntent,
 } from "./resolve-worktree-creation-intent.js";
+import { resolveWorkspaceBackend } from "./workspace-backend.js";
 import type { FirstAgentContext } from "@getpaseo/protocol/messages";
 import type { WorkspaceGitService } from "./workspace-git-service.js";
 
@@ -26,6 +27,8 @@ export interface CreateWorktreeCoreInput {
   paseoHome?: string;
   worktreesRoot?: string;
   runSetup?: boolean;
+  /** jj-only: explicit base revset for the new workspace's @ (default trunk()). Ignored by git. */
+  baseRevset?: string;
 }
 
 export interface CreateWorktreeCoreDeps {
@@ -105,14 +108,21 @@ export async function createWorktreeCore(
     return { worktree: existingWorktree, intent, repoRoot, created: false };
   }
 
+  const configResult = readPaseoConfig(repoRoot);
+  const configBackend = configResult.ok
+    ? (configResult.config?.workspaceBackend ?? "auto")
+    : "auto";
+  const backend = await resolveWorkspaceBackend({ repoRoot, configBackend });
+
   return {
-    worktree: await createWorktree({
+    worktree: await backend.create({
       cwd: repoRoot,
       worktreeSlug: normalizedSlug,
       source: intent,
       runSetup: input.runSetup ?? true,
       paseoHome: input.paseoHome,
       worktreesRoot: input.worktreesRoot,
+      baseRevset: input.baseRevset,
     }),
     intent,
     repoRoot,

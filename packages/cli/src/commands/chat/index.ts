@@ -8,6 +8,8 @@ import { runDeleteCommand } from "./delete.js";
 import { runPostCommand } from "./post.js";
 import { runReadCommand } from "./read.js";
 import { runWaitCommand } from "./wait.js";
+import { runDmCommand } from "./dm.js";
+import { runInboxCommand } from "./inbox.js";
 
 export function createChatCommand(): Command {
   const chat = new Command("chat").description("Manage chat rooms for agent coordination");
@@ -64,6 +66,25 @@ export function createChatCommand(): Command {
       .argument("<name-or-id>", "Room name or ID")
       .option("--timeout <duration>", "Maximum wait time"),
   ).action(withOutput(runWaitCommand));
+
+  addJsonAndDaemonHostOptions(
+    chat
+      .command("dm")
+      .description("Send a direct message to another agent")
+      .argument("<agent-id-or-name>", "Recipient agent ID or name")
+      .argument("<message>", "Message body"),
+  ).action(withOutput(runDmCommand));
+
+  addJsonAndDaemonHostOptions(
+    chat
+      .command("inbox")
+      .description("Read messages addressed to you across all rooms")
+      .option("--unread", "Only show unread messages")
+      .option("--limit <n>", "Maximum number of messages to return")
+      .option("--since <duration-or-timestamp>", "Filter by relative duration or ISO timestamp")
+      .option("--wait", "Block until a new message is addressed to you")
+      .option("--timeout <duration>", "Max wait time when using --wait"),
+  ).action(withOutput(runInboxCommand));
 
   return chat;
 }

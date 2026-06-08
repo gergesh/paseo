@@ -71,6 +71,66 @@ try {
   }
 
   {
+    console.log("Test 2b: chat dm + inbox work");
+    const alice = "00000000-0000-4000-8000-0000000002a1";
+    const bob = "00000000-0000-4000-8000-0000000002b2";
+
+    // Alice DMs Bob; the recipient is auto-mentioned in the canonical DM room.
+    const dm = await ctx.paseo(["chat", "dm", bob, "ping over dm"], {
+      env: { PASEO_AGENT_ID: alice },
+    });
+    assert.strictEqual(dm.exitCode, 0, dm.stderr);
+    assert(dm.stdout.includes("ping over dm"), dm.stdout);
+
+    // Alice also @mentions Bob in a shared room to exercise cross-room inbox.
+    await ctx.paseo(["chat", "create", "team-room"]);
+    const mention = await ctx.paseo(["chat", "post", "team-room", `hey @${bob} look`], {
+      env: { PASEO_AGENT_ID: alice },
+    });
+    assert.strictEqual(mention.exitCode, 0, mention.stderr);
+
+    // Bob's inbox shows both the DM and the cross-room mention, not Alice's own.
+    const inbox = await ctx.paseo(["chat", "inbox", "--json"], {
+      env: { PASEO_AGENT_ID: bob },
+    });
+    assert.strictEqual(inbox.exitCode, 0, inbox.stderr);
+    const inboxRows = JSON.parse(inbox.stdout);
+    const bodies = inboxRows.map((r: { body: string }) => r.body);
+    assert(
+      bodies.some((b: string) => b.includes("ping over dm")),
+      inbox.stdout,
+    );
+    assert(
+      bodies.some((b: string) => b.includes("hey")),
+      inbox.stdout,
+    );
+
+    // inbox --wait wakes when a new addressed message arrives.
+    const waitPromise = ctx.paseo(["chat", "inbox", "--wait", "--timeout", "30s"], {
+      env: { PASEO_AGENT_ID: bob },
+    });
+    const waitSentinel = waitPromise.then(() => "settled" as const);
+    let woke = false;
+    for (let attempt = 0; attempt < 60; attempt++) {
+      const post = await ctx.paseo(["chat", "post", "team-room", `again @${bob}`], {
+        env: { PASEO_AGENT_ID: alice },
+      });
+      assert.strictEqual(post.exitCode, 0, post.stderr);
+      const tick = new Promise<"tick">((resolve) => setTimeout(() => resolve("tick"), 250));
+      const result = await Promise.race([waitSentinel, tick]);
+      if (result === "settled") {
+        woke = true;
+        break;
+      }
+    }
+    assert(woke, "chat inbox --wait did not return after repeated posts");
+    const waited = await waitPromise;
+    assert.strictEqual(waited.exitCode, 0, waited.stderr);
+    assert(waited.stdout.includes("again"), waited.stdout);
+    console.log("chat dm + inbox work\n");
+  }
+
+  {
     console.log("Test 3: duplicate room create fails");
     const duplicate = await ctx.paseo(["chat", "create", "coord-room"]);
     assert.notStrictEqual(duplicate.exitCode, 0, "duplicate create should fail");

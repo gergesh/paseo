@@ -61,7 +61,11 @@ import {
   toScheduleSummary,
   waitForAgentWithTimeout,
 } from "./mcp-shared.js";
-import { sendPromptToAgent, setupFinishNotification } from "./agent-prompt.js";
+import { setupFinishNotification } from "./agent-prompt.js";
+import {
+  createDeferredDeliveryCoordinator,
+  type DeferredDeliveryCoordinator,
+} from "./deferred-delivery.js";
 import { respondToAgentPermission } from "./permission-response.js";
 import {
   archiveAgentCommand,
@@ -84,6 +88,13 @@ import {
 export interface AgentMcpServerOptions {
   agentManager: AgentManager;
   agentStorage: AgentStorage;
+  /**
+   * Daemon-scoped non-interrupting delivery coordinator. The bootstrap passes
+   * the SAME instance the WebSocket sessions use so deferred-delivery state is
+   * shared across surfaces. Optional so tests/callers can omit it; a local
+   * coordinator is constructed as a fallback.
+   */
+  deferredDelivery?: DeferredDeliveryCoordinator;
   terminalManager?: TerminalManager | null;
   getDaemonTcpPort?: () => number | null;
   scheduleService?: ScheduleService | null;
@@ -504,6 +515,11 @@ export async function createAgentMcpServer(options: AgentMcpServerOptions): Prom
   } = options;
   const childLogger = logger.child({ module: "agent", component: "mcp-server" });
   const waitTracker = new WaitForAgentTracker(logger);
+  // The daemon passes a daemon-scoped coordinator (shared with WS sessions);
+  // fall back to a locally constructed one for tests/callers that don't.
+  const deferredDelivery =
+    options.deferredDelivery ??
+    createDeferredDeliveryCoordinator({ agentManager, agentStorage, logger: childLogger });
   const callerContext = callerAgentId ? (resolveCallerContext?.(callerAgentId) ?? null) : null;
 
   const server = new McpServer({
@@ -1126,7 +1142,7 @@ export async function createAgentMcpServer(options: AgentMcpServerOptions): Prom
     {
       title: "Send agent prompt",
       description:
-        "Send a task to a running agent. Returns immediately after the agent begins processing.",
+        "Sends a task to an agent; by default waits for the agent's next turn if it's busy rather than interrupting. Pass interrupt:true to preempt the current turn. When a busy agent's prompt is queued for its next turn, the tool returns immediately — pass notifyOnFinish to be told when it finishes.",
       inputSchema: {
         agentId: z.string(),
         prompt: z.string(),
@@ -1134,6 +1150,13 @@ export async function createAgentMcpServer(options: AgentMcpServerOptions): Prom
           .string()
           .optional()
           .describe("Optional mode to set before running the prompt."),
+        interrupt: z
+          .boolean()
+          .optional()
+          .default(false)
+          .describe(
+            "Interrupt the agent's current turn instead of waiting for its next turn. Default false = non-interrupting.",
+          ),
         background: z
           .boolean()
           .optional()
@@ -1154,20 +1177,28 @@ export async function createAgentMcpServer(options: AgentMcpServerOptions): Prom
         status: AgentStatusEnum,
         lastMessage: z.string().nullable().optional(),
         permission: AgentPermissionRequestPayloadSchema.nullable().optional(),
+        note: z.string().nullable().optional(),
       },
     },
-    async ({ agentId, prompt, sessionMode, background = false, notifyOnFinish = false }) => {
-      if (agentManager.hasInFlightRun(agentId)) {
+    async ({
+      agentId,
+      prompt,
+      sessionMode,
+      interrupt = false,
+      background = false,
+      notifyOnFinish = false,
+    }) => {
+      // Only cancel any pending waiter when we are actually preempting the
+      // in-flight run; the non-interrupting path leaves it untouched.
+      if (interrupt && agentManager.hasInFlightRun(agentId)) {
         waitTracker.cancel(agentId, "Agent run interrupted by new prompt");
       }
 
-      await sendPromptToAgent({
-        agentManager,
-        agentStorage,
+      const result = await deferredDelivery.deliverPrompt({
         agentId,
         prompt,
         sessionMode,
-        logger: childLogger,
+        mode: interrupt ? "interrupt" : "deferred",
       });
 
       if (notifyOnFinish && callerAgentId) {
@@ -1180,17 +1211,55 @@ export async function createAgentMcpServer(options: AgentMcpServerOptions): Prom
         });
       }
 
-      // If not running in background, wait for completion
+      // Target was not deliverable (closed/archived). Return immediately
+      // instead of waiting for a run that will never start.
+      if (result.delivered === "skipped") {
+        const currentSnapshot = agentManager.getAgent(agentId);
+        const responseData = {
+          success: false,
+          status: currentSnapshot?.lifecycle ?? "closed",
+          lastMessage: null,
+          permission: null,
+          note: "Agent is not accepting prompts (closed or archived); nothing was delivered.",
+        };
+        return {
+          content: [],
+          structuredContent: ensureValidJson(responseData),
+        };
+      }
+
+      // Busy target on the non-interrupting path: the prompt will run at the
+      // agent's next turn. Return immediately even when background:false —
+      // Paseo's "don't wait, get notified" model. Pass notifyOnFinish for the
+      // result.
+      if (result.delivered === "queued") {
+        const currentSnapshot = agentManager.getAgent(agentId);
+        const responseData = {
+          success: true,
+          status: currentSnapshot?.lifecycle ?? "running",
+          lastMessage: null,
+          permission: null,
+          note: "Agent is busy; prompt was queued for its next turn. Pass notifyOnFinish to be told when it finishes.",
+        };
+        return {
+          content: [],
+          structuredContent: ensureValidJson(responseData),
+        };
+      }
+
+      // Delivered now (idle target, or interrupt). Preserve the existing
+      // wait-for-completion behavior unless running in background.
       if (!background) {
-        const result = await waitForAgentWithTimeout(agentManager, agentId, {
+        const runResult = await waitForAgentWithTimeout(agentManager, agentId, {
           waitForActive: true,
         });
 
         const responseData = {
           success: true,
-          status: result.status,
-          lastMessage: result.lastMessage,
-          permission: sanitizePermissionRequest(result.permission),
+          status: runResult.status,
+          lastMessage: runResult.lastMessage,
+          permission: sanitizePermissionRequest(runResult.permission),
+          note: null,
         };
         const validJson = ensureValidJson(responseData);
 
@@ -1210,6 +1279,7 @@ export async function createAgentMcpServer(options: AgentMcpServerOptions): Prom
         status: currentSnapshot?.lifecycle ?? "idle",
         lastMessage: null,
         permission: null,
+        note: null,
       };
       const validJson = ensureValidJson(responseData);
 

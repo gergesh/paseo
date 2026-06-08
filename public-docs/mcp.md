@@ -19,7 +19,7 @@ The MCP server itself is controlled by `daemon.mcp.enabled`. Existing agents may
 | -------------------- | ---------------------------------------------------------------------------------------------------- |
 | `create_agent`       | Create an agent tied to a working directory, optionally with initial settings or a new git worktree. |
 | `wait_for_agent`     | Block until an agent requests permission or finishes its current run.                                |
-| `send_agent_prompt`  | Send a task to a running agent.                                                                      |
+| `send_agent_prompt`  | Send a task to an agent; waits for its next turn if busy (pass `interrupt:true` to preempt).         |
 | `get_agent_status`   | Return the latest snapshot for an agent.                                                             |
 | `list_agents`        | List recent agents as compact metadata.                                                              |
 | `cancel_agent`       | Abort an agent's current run but keep the agent alive.                                               |

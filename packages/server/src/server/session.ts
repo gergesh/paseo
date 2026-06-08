@@ -220,7 +220,7 @@ import {
   parseMentionAgentIds,
 } from "./chat/chat-service.js";
 import { notifyChatMentions, prepareChatMentionFanout } from "./chat/chat-mentions.js";
-import type { DeferredDeliveryCoordinator } from "./chat/deferred-delivery.js";
+import type { DeferredDeliveryCoordinator } from "./agent/deferred-delivery.js";
 import { LoopService } from "./loop-service.js";
 import { ScheduleService } from "./schedule/service.js";
 import { execCommand } from "../utils/spawn.js";

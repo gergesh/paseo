@@ -34,7 +34,7 @@ Pass `detached: true` only when the agent you create should stand on its own, no
 
 For subagents, leave `notifyOnFinish` omitted or set it to `true`. You will get notified when the created agent finishes, errors, or needs permission. Set `notifyOnFinish: false` only when the created agent is truly fire-and-forget and you do not need to follow up.
 
-**`send_agent_prompt`** — `{ agentId, prompt }`. Use for follow-ups to an existing agent.
+**`send_agent_prompt`** — `{ agentId, prompt }`. Use for follow-ups to an existing agent. Non-interrupting by default: if the target is busy, the prompt is queued for its next turn and the tool returns immediately (it does not block, even with `background:false`) — pass `notifyOnFinish: true` to be told when it finishes. Pass `interrupt: true` to preempt the agent's current turn instead of waiting.
 
 **`update_agent`** — `{ agentId, name?, labels?, settings? }`. Use `settings` for runtime changes on an existing agent: `modeId`, `model`, `thinkingOptionId`, and provider-specific `features`. For Codex fast mode, pass `settings: { features: { "fast_mode": true } }`.
 

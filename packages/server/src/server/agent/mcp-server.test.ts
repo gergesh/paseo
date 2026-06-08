@@ -10,6 +10,11 @@ import { zodToJsonSchema } from "zod-to-json-schema";
 
 import { createTestLogger } from "../../test-utils/test-logger.js";
 import { createAgentMcpServer } from "./mcp-server.js";
+import type {
+  DeferredDeliveryCoordinator,
+  DeliverPromptInput,
+  DeliverResult,
+} from "./deferred-delivery.js";
 import type { AgentManager, ManagedAgent } from "./agent-manager.js";
 import type { AgentStorage, StoredAgentRecord } from "./agent-storage.js";
 import type { AgentMode, AgentProvider, ProviderSnapshotEntry } from "./agent-sdk-types.js";
@@ -3784,5 +3789,128 @@ describe("agent snapshot MCP serialization", () => {
     expect(content).not.toContain("[User] u2");
     expect(content).not.toContain("second answer");
     expect(content).not.toContain("first answer");
+  });
+});
+
+describe("send_agent_prompt MCP tool", () => {
+  const logger = createTestLogger();
+
+  function fakeDeferredDelivery(outcome: DeliverResult["delivered"]): {
+    coordinator: DeferredDeliveryCoordinator;
+    calls: DeliverPromptInput[];
+  } {
+    const calls: DeliverPromptInput[] = [];
+    const coordinator: DeferredDeliveryCoordinator = {
+      deliver: async () => {},
+      deliverPrompt: async (input) => {
+        calls.push(input);
+        return { delivered: outcome };
+      },
+    };
+    return { coordinator, calls };
+  }
+
+  it("routes a busy (deferred) target through the coordinator and returns queued without waiting", async () => {
+    const { agentManager, agentStorage, spies } = createTestDeps();
+    spies.agentManager.getAgent.mockReturnValue({ id: "agent-1", lifecycle: "running" });
+    const { coordinator, calls } = fakeDeferredDelivery("queued");
+
+    const server = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      deferredDelivery: coordinator,
+      providerSnapshotManager: createOpenCodeManager().manager,
+      logger,
+    });
+    const tool = registeredTool(server, "send_agent_prompt");
+
+    const response = await invokeToolWithParsedInput(tool, {
+      agentId: "agent-1",
+      prompt: "do later",
+    });
+
+    expect(calls).toEqual([{ agentId: "agent-1", prompt: "do later", mode: "deferred" }]);
+    // Non-interrupting path must not cancel an in-flight run.
+    expect(spies.agentManager.hasInFlightRun).not.toHaveBeenCalled();
+    // Even with background:false (the default), a queued target returns now.
+    expect(spies.agentManager.waitForAgentEvent).not.toHaveBeenCalled();
+    expect(response.structuredContent.success).toBe(true);
+    expect(response.structuredContent.status).toBe("running");
+    expect(String(response.structuredContent.note)).toContain("next turn");
+  });
+
+  it("runs immediately when the target is idle and waits for completion (background:false)", async () => {
+    const { agentManager, agentStorage, spies } = createTestDeps();
+    spies.agentManager.getAgent.mockReturnValue({ id: "agent-1", lifecycle: "idle" });
+    const { coordinator, calls } = fakeDeferredDelivery("now");
+
+    const server = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      deferredDelivery: coordinator,
+      providerSnapshotManager: createOpenCodeManager().manager,
+      logger,
+    });
+    const tool = registeredTool(server, "send_agent_prompt");
+
+    const response = await invokeToolWithParsedInput(tool, {
+      agentId: "agent-1",
+      prompt: "do now",
+    });
+
+    expect(calls).toEqual([{ agentId: "agent-1", prompt: "do now", mode: "deferred" }]);
+    // Delivered-now + foreground waits for the run result.
+    expect(spies.agentManager.waitForAgentEvent).toHaveBeenCalledTimes(1);
+    expect(response.structuredContent.success).toBe(true);
+    expect(response.structuredContent.status).toBe("idle");
+  });
+
+  it("interrupt:true cancels any in-flight run and delivers via the interrupt mode", async () => {
+    const { agentManager, agentStorage, spies } = createTestDeps();
+    spies.agentManager.getAgent.mockReturnValue({ id: "agent-1", lifecycle: "running" });
+    spies.agentManager.hasInFlightRun.mockReturnValue(true);
+    const { coordinator, calls } = fakeDeferredDelivery("now");
+
+    const server = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      deferredDelivery: coordinator,
+      providerSnapshotManager: createOpenCodeManager().manager,
+      logger,
+    });
+    const tool = registeredTool(server, "send_agent_prompt");
+
+    await invokeToolWithParsedInput(tool, {
+      agentId: "agent-1",
+      prompt: "stop and do this",
+      interrupt: true,
+    });
+
+    expect(calls).toEqual([{ agentId: "agent-1", prompt: "stop and do this", mode: "interrupt" }]);
+    expect(spies.agentManager.hasInFlightRun).toHaveBeenCalledWith("agent-1");
+  });
+
+  it("returns without waiting when the target is not deliverable (skipped)", async () => {
+    const { agentManager, agentStorage, spies } = createTestDeps();
+    spies.agentManager.getAgent.mockReturnValue({ id: "agent-1", lifecycle: "closed" });
+    const { coordinator } = fakeDeferredDelivery("skipped");
+
+    const server = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      deferredDelivery: coordinator,
+      providerSnapshotManager: createOpenCodeManager().manager,
+      logger,
+    });
+    const tool = registeredTool(server, "send_agent_prompt");
+
+    const response = await invokeToolWithParsedInput(tool, {
+      agentId: "agent-1",
+      prompt: "you are gone",
+    });
+
+    expect(spies.agentManager.waitForAgentEvent).not.toHaveBeenCalled();
+    expect(response.structuredContent.success).toBe(false);
+    expect(response.structuredContent.status).toBe("closed");
   });
 });

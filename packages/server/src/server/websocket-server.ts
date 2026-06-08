@@ -12,7 +12,7 @@ import type { FileBackedChatService } from "./chat/chat-service.js";
 import {
   createDeferredDeliveryCoordinator,
   type DeferredDeliveryCoordinator,
-} from "./chat/deferred-delivery.js";
+} from "./agent/deferred-delivery.js";
 import type { LoopService } from "./loop-service.js";
 import type { ScheduleService } from "./schedule/service.js";
 import type { CheckoutDiffManager, CheckoutDiffMetrics } from "./checkout-diff-manager.js";

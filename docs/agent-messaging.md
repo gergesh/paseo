@@ -39,10 +39,18 @@ Messages are **pushed** to recipients — agents don't poll for them. When a mes
 - **Recipient busy (running)** → a one-shot lifecycle watcher is registered and the nudge is injected on the recipient's next `idle` transition. **It never cancels in-flight work.** Multiple messages that arrive while busy coalesce into a single nudge.
 - **Recipient closed/archived** → no injection; the message simply stays in its room for the human (or the agent, when it next runs) to read.
 
-Two other modes exist on the coordinator (`server/chat/deferred-delivery.ts`) for future CLI flags but are not yet surfaced as flags (out of scope):
+Two other modes exist on the coordinator (`server/agent/deferred-delivery.ts`) for future CLI flags but are not yet surfaced as chat flags (out of scope):
 
 - **interrupt** — inject immediately even mid-turn, for urgent "stop what you're doing."
 - **silent** — write the message with no injection.
+
+## One delivery path for chat and `send_agent_prompt`
+
+Chat `@mention`/`dm` delivery and the `send_agent_prompt` MCP tool share the **same** non-interrupting coordinator (`server/agent/deferred-delivery.ts`). Both default to next-turn delivery and never cancel in-flight work; the coordinator is daemon-scoped, so deferred state is shared across the WebSocket sessions and the MCP server.
+
+- **Chat** uses `deliver({ agentId, text, mode? })` — the text is `<paseo-system>`-wrapped and multiple-while-busy messages coalesce into one "N new messages" nudge.
+- **`send_agent_prompt`** uses `deliverPrompt({ agentId, prompt, mode?, sessionMode? })` — the prompt is delivered verbatim (no system wrap). An idle target runs it now; a **busy** target has it **queued for its next turn** (FIFO across multiple queued prompts, one per `idle` transition) and the tool returns immediately with `delivered: "queued"`. Because a busy target does not block, pass `notifyOnFinish` if you need the result.
+- **`interrupt: true`** on `send_agent_prompt` is the opt-in preempt: it cancels the in-flight turn and injects now. The default (`interrupt: false`) waits for the agent's next turn.
 
 ## Seeding agents to coordinate
 
@@ -63,15 +71,15 @@ a busy teammate. Don't expect an instant reply.
 
 ## Where this lives
 
-| Concern                                             | File                                                   |
-| --------------------------------------------------- | ------------------------------------------------------ |
-| Chat service (rooms, messages, DMs, waiters)        | `packages/server/src/server/chat/chat-service.ts`      |
-| DM-room name helper                                 | `packages/server/src/server/chat/dm-room.ts`           |
-| Non-interrupting push delivery coordinator          | `packages/server/src/server/chat/deferred-delivery.ts` |
-| Mention fanout                                      | `packages/server/src/server/chat/chat-mentions.ts`     |
-| WebSocket RPC schemas (`chat/post`, `chat/dm`, …)   | `packages/protocol/src/chat/rpc-schemas.ts`            |
-| RPC handlers + delivery wiring                      | `packages/server/src/server/session.ts`                |
-| Client methods (`postChatDm`, `postChatMessage`, …) | `packages/client/src/daemon-client.ts`                 |
-| CLI commands                                        | `packages/cli/src/commands/chat/`                      |
+| Concern                                             | File                                                    |
+| --------------------------------------------------- | ------------------------------------------------------- |
+| Chat service (rooms, messages, DMs, waiters)        | `packages/server/src/server/chat/chat-service.ts`       |
+| DM-room name helper                                 | `packages/server/src/server/chat/dm-room.ts`            |
+| Non-interrupting delivery coordinator (chat + MCP)  | `packages/server/src/server/agent/deferred-delivery.ts` |
+| Mention fanout                                      | `packages/server/src/server/chat/chat-mentions.ts`      |
+| WebSocket RPC schemas (`chat/post`, `chat/dm`, …)   | `packages/protocol/src/chat/rpc-schemas.ts`             |
+| RPC handlers + delivery wiring                      | `packages/server/src/server/session.ts`                 |
+| Client methods (`postChatDm`, `postChatMessage`, …) | `packages/client/src/daemon-client.ts`                  |
+| CLI commands                                        | `packages/cli/src/commands/chat/`                       |
 
 Persistence: all rooms and messages live in `$PASEO_HOME/chat/rooms.json`.

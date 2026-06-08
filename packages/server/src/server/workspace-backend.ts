@@ -57,15 +57,7 @@ const gitWorktreeBackend: WorkspaceBackend = {
 
 export async function resolveWorkspaceBackend(params: {
   repoRoot: string;
-  configBackend: "auto" | "git" | "jj" | undefined;
 }): Promise<WorkspaceBackend> {
-  const choice = params.configBackend ?? "auto";
-  if (choice === "git") {
-    return gitWorktreeBackend;
-  }
-  if (choice === "jj") {
-    return createJjWorkspaceBackend();
-  }
-  // auto
+  // Auto-detect: a colocated/native jj repo uses jj workspaces, otherwise git worktrees.
   return (await isJjRepo(params.repoRoot)) ? createJjWorkspaceBackend() : gitWorktreeBackend;
 }

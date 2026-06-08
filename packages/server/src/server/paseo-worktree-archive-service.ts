@@ -215,7 +215,7 @@ async function removePaseoWorktreeForBackend(params: {
   paseoHome?: string;
 }): Promise<void> {
   const backend = params.repoRoot
-    ? await resolveWorkspaceBackend({ repoRoot: params.repoRoot, configBackend: "auto" })
+    ? await resolveWorkspaceBackend({ repoRoot: params.repoRoot })
     : null;
 
   if (backend?.kind === "jj" && params.repoRoot) {

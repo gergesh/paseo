@@ -73,10 +73,9 @@ All paths are under `packages/server/src/`.
 **Workspace backends.** Worktree provisioning routes through a thin `WorkspaceBackend`
 abstraction (`server/workspace-backend.ts`) that wraps only the VCS create/remove primitive.
 A repo with a `.jj/` directory uses jj workspaces (`jj workspace add/forget`); everything else
-uses git worktrees, unchanged. Selection is per-repo and overridable via `paseo.json`
-(`workspaceBackend`). This is what enables the **megamerge orchestrator** pattern — one agent
-merging N sub-agents' changes with plain `jj` in its shell. See
-[docs/jj-workspaces.md](jj-workspaces.md).
+uses git worktrees, unchanged. Selection is per-repo by auto-detection. This is what enables
+the **megamerge orchestrator** pattern — one agent merging N sub-agents' changes with plain
+`jj` in its shell. See [docs/jj-workspaces.md](jj-workspaces.md).
 
 ### `packages/protocol` — Wire schemas and shared protocol types
 

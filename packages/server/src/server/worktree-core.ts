@@ -2,7 +2,6 @@ import { createNameId } from "mnemonic-id";
 
 import type { GitHubService } from "../services/github-service.js";
 import {
-  readPaseoConfig,
   resolveExistingWorktreeForSlug,
   slugify,
   validateBranchSlug,
@@ -108,11 +107,7 @@ export async function createWorktreeCore(
     return { worktree: existingWorktree, intent, repoRoot, created: false };
   }
 
-  const configResult = readPaseoConfig(repoRoot);
-  const configBackend = configResult.ok
-    ? (configResult.config?.workspaceBackend ?? "auto")
-    : "auto";
-  const backend = await resolveWorkspaceBackend({ repoRoot, configBackend });
+  const backend = await resolveWorkspaceBackend({ repoRoot });
 
   return {
     worktree: await backend.create({

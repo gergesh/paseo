@@ -52,10 +52,6 @@ export const PaseoConfigRawSchema = z
     worktree: PaseoWorktreeConfigRawSchema.optional(),
     scripts: z.record(z.string(), PaseoScriptEntryRawSchema).optional(),
     metadataGeneration: PaseoMetadataGenerationSchema.optional(),
-    // Selects the workspace VCS backend. "auto" (default) detects a colocated/native
-    // jj repo and uses jj workspaces, otherwise git worktrees.
-    // .catch(undefined) keeps old/garbage configs parseable (protocol back-compat).
-    workspaceBackend: z.enum(["auto", "git", "jj"]).optional().catch(undefined),
   })
   .passthrough();
 

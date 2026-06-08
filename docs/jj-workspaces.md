@@ -13,13 +13,10 @@ already has.
 
 ## The backend model
 
-A repo's workspace VCS backend is selected per-repo:
-
-- **Auto-detect (default):** a repo with a `.jj/` directory at its root (native jj or a
-  git-colocated repo created with `jj git init --colocate`) uses **jj workspaces**.
-  Everything else uses **git worktrees**, exactly as before.
-- **Override:** set `workspaceBackend` in `paseo.json` to `"auto"` (default), `"git"`, or
-  `"jj"`. An invalid value is ignored and falls back to `auto` (protocol back-compat).
+A repo's workspace VCS backend is selected per-repo by **auto-detection**: a repo with a
+`.jj/` directory at its root (native jj or a git-colocated repo created with
+`jj git init --colocate`) uses **jj workspaces**; everything else uses **git worktrees**,
+exactly as before.
 
 Both backends share one layout root: jj workspaces and git worktrees both land under
 `$PASEO_HOME/worktrees/{repo-hash}/{slug}/`. All surrounding orchestration —`paseo.json`
@@ -35,7 +32,7 @@ primitive:
 - `JjWorkspaceBackend` (`packages/server/src/server/jj-workspace-backend.ts`) runs
   `jj workspace add` / `jj workspace forget` + directory removal.
 
-`resolveWorkspaceBackend({ repoRoot, configBackend })` picks the backend.
+`resolveWorkspaceBackend({ repoRoot })` picks the backend by detecting `.jj/`.
 `createWorktreeCore` routes the VCS step through it while reusing intent resolution, slug
 dedupe, and the setup pipeline.
 

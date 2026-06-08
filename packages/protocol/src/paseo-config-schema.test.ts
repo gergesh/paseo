@@ -152,22 +152,3 @@ describe("paseo config schema", () => {
     });
   });
 });
-
-describe("workspaceBackend", () => {
-  it("defaults to undefined (auto) when omitted", () => {
-    const cfg = PaseoConfigSchema.parse({});
-    expect(cfg.workspaceBackend).toBeUndefined();
-  });
-  it("accepts auto | git | jj", () => {
-    for (const value of ["auto", "git", "jj"] as const) {
-      expect(PaseoConfigSchema.parse({ workspaceBackend: value }).workspaceBackend).toBe(value);
-    }
-  });
-  it("ignores unknown values gracefully (back-compat)", () => {
-    // old config tolerance: invalid enum falls back to undefined, never throws
-    expect(() => PaseoConfigSchema.parse({ workspaceBackend: "nonsense" })).not.toThrow();
-    expect(
-      PaseoConfigSchema.parse({ workspaceBackend: "nonsense" }).workspaceBackend,
-    ).toBeUndefined();
-  });
-});

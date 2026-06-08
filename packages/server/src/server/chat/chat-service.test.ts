@@ -285,3 +285,39 @@ describe("waitForInbox", () => {
     expect(got).toEqual([]);
   });
 });
+
+describe("read cursor", () => {
+  let home: string;
+  beforeEach(async () => {
+    home = await mkdtemp(path.join(tmpdir(), "paseo-chat-"));
+  });
+  afterEach(async () => {
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it("markInboxRead advances; unreadOnly hides already-read messages", async () => {
+    const svc = makeService(home);
+    await svc.createRoom({ name: "general" });
+    await svc.dispatchMessage({ room: "general", authorAgentId: "alpha", body: "@bravo one" });
+    const all = await svc.listInbox({ agentId: "bravo" });
+    await svc.markInboxRead({ agentId: "bravo", cursor: all[all.length - 1].createdAt });
+    // Ensure the second message has a strictly later timestamp than the cursor
+    // (ISO timestamps are millisecond-granular, so two sends in the same tick
+    // would otherwise collide on the read cursor).
+    await new Promise((r) => setTimeout(r, 5));
+    await svc.dispatchMessage({ room: "general", authorAgentId: "alpha", body: "@bravo two" });
+    const unread = await svc.listInbox({ agentId: "bravo", unreadOnly: true });
+    expect(unread.map((m) => m.body)).toEqual(["@bravo two"]);
+  });
+
+  it("persists cursors across reloads", async () => {
+    const svc = makeService(home);
+    await svc.createRoom({ name: "general" });
+    await svc.dispatchMessage({ room: "general", authorAgentId: "alpha", body: "@bravo one" });
+    const all = await svc.listInbox({ agentId: "bravo" });
+    await svc.markInboxRead({ agentId: "bravo", cursor: all[0].createdAt });
+    const reloaded = makeService(home);
+    const unread = await reloaded.listInbox({ agentId: "bravo", unreadOnly: true });
+    expect(unread).toEqual([]);
+  });
+});

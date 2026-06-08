@@ -17,6 +17,9 @@ import { dmRoomName, isAddressedTo } from "./dm-room.js";
 const ChatStorePayloadSchema = z.object({
   rooms: z.array(ChatRoomSchema),
   messages: z.array(ChatMessageSchema),
+  // Optional with default keeps pre-existing rooms.json files (no readCursors)
+  // parseable — additive, back-compatible per the protocol contract.
+  readCursors: z.record(z.string(), z.string()).optional().default({}),
 });
 
 type ChatStorePayload = z.infer<typeof ChatStorePayloadSchema>;
@@ -253,6 +256,14 @@ export class FileBackedChatService {
     });
   }
 
+  async markInboxRead(input: { agentId: string; cursor?: string }): Promise<void> {
+    await this.load();
+    const agentId = input.agentId.trim();
+    const cursor = trimToNull(input.cursor) ?? new Date().toISOString();
+    this.readCursors.set(agentId, cursor);
+    await this.enqueuePersist();
+  }
+
   async inspectRoom(input: InspectChatRoomInput): Promise<InspectChatRoomResult> {
     await this.load();
     const room = this.resolveRoom(input.room);
@@ -423,6 +434,7 @@ export class FileBackedChatService {
 
     this.rooms.clear();
     this.messagesByRoomId.clear();
+    this.readCursors.clear();
 
     try {
       const raw = await fs.readFile(this.filePath, "utf8");
@@ -434,6 +446,9 @@ export class FileBackedChatService {
         const messages = this.messagesByRoomId.get(message.roomId) ?? [];
         messages.push(message);
         this.messagesByRoomId.set(message.roomId, messages);
+      }
+      for (const [agentId, cursor] of Object.entries(parsed.readCursors)) {
+        this.readCursors.set(agentId, cursor);
       }
     } catch (error) {
       const code = (error as NodeJS.ErrnoException).code;
@@ -459,6 +474,7 @@ export class FileBackedChatService {
       messages: Array.from(this.messagesByRoomId.values())
         .flat()
         .sort((left, right) => left.createdAt.localeCompare(right.createdAt)),
+      readCursors: Object.fromEntries(this.readCursors),
     };
     await writeJsonFileAtomic(this.filePath, payload);
   }

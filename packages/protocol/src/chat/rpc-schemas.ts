@@ -114,3 +114,56 @@ export const ChatWaitResponseSchema = z.object({
     error: z.string().nullable(),
   }),
 });
+
+export const ChatInboxReadRequestSchema = z.object({
+  type: z.literal("chat/inbox/read"),
+  requestId: z.string(),
+  agentId: z.string(),
+  limit: z.number().int().nonnegative().optional(),
+  since: z.string().optional(),
+  unreadOnly: z.boolean().optional(),
+});
+
+export const ChatInboxWaitRequestSchema = z.object({
+  type: z.literal("chat/inbox/wait"),
+  requestId: z.string(),
+  agentId: z.string(),
+  afterCursor: z.string().optional(),
+  timeoutMs: z.number().int().nonnegative().optional(),
+});
+
+export const ChatDmRequestSchema = z.object({
+  type: z.literal("chat/dm"),
+  requestId: z.string(),
+  fromAgentId: z.string(),
+  toAgentId: z.string(),
+  body: z.string(),
+});
+
+export const ChatInboxReadResponseSchema = z.object({
+  type: z.literal("chat/inbox/read/response"),
+  payload: z.object({
+    requestId: z.string(),
+    messages: z.array(ChatMessageSchema),
+    error: z.string().nullable(),
+  }),
+});
+
+export const ChatInboxWaitResponseSchema = z.object({
+  type: z.literal("chat/inbox/wait/response"),
+  payload: z.object({
+    requestId: z.string(),
+    messages: z.array(ChatMessageSchema),
+    timedOut: z.boolean(),
+    error: z.string().nullable(),
+  }),
+});
+
+export const ChatDmResponseSchema = z.object({
+  type: z.literal("chat/dm/response"),
+  payload: z.object({
+    requestId: z.string(),
+    message: ChatMessageSchema.nullable(),
+    error: z.string().nullable(),
+  }),
+});

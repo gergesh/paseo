@@ -1150,6 +1150,11 @@ export async function createAgentMcpServer(options: AgentMcpServerOptions): Prom
           .string()
           .optional()
           .describe("Optional mode to set before running the prompt."),
+        unarchive: z
+          .boolean()
+          .optional()
+          .default(true)
+          .describe("Revive the target if it has been archived before delivering. Default true."),
         interrupt: z
           .boolean()
           .optional()
@@ -1184,6 +1189,7 @@ export async function createAgentMcpServer(options: AgentMcpServerOptions): Prom
       agentId,
       prompt,
       sessionMode,
+      unarchive = true,
       interrupt = false,
       background = false,
       notifyOnFinish = false,
@@ -1198,6 +1204,7 @@ export async function createAgentMcpServer(options: AgentMcpServerOptions): Prom
         agentId,
         prompt,
         sessionMode,
+        unarchive,
         mode: interrupt ? "interrupt" : "deferred",
       });
 

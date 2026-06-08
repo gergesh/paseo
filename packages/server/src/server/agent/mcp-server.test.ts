@@ -3829,7 +3829,9 @@ describe("send_agent_prompt MCP tool", () => {
       prompt: "do later",
     });
 
-    expect(calls).toEqual([{ agentId: "agent-1", prompt: "do later", mode: "deferred" }]);
+    expect(calls).toEqual([
+      { agentId: "agent-1", prompt: "do later", mode: "deferred", unarchive: true },
+    ]);
     // Non-interrupting path must not cancel an in-flight run.
     expect(spies.agentManager.hasInFlightRun).not.toHaveBeenCalled();
     // Even with background:false (the default), a queued target returns now.
@@ -3858,7 +3860,9 @@ describe("send_agent_prompt MCP tool", () => {
       prompt: "do now",
     });
 
-    expect(calls).toEqual([{ agentId: "agent-1", prompt: "do now", mode: "deferred" }]);
+    expect(calls).toEqual([
+      { agentId: "agent-1", prompt: "do now", mode: "deferred", unarchive: true },
+    ]);
     // Delivered-now + foreground waits for the run result.
     expect(spies.agentManager.waitForAgentEvent).toHaveBeenCalledTimes(1);
     expect(response.structuredContent.success).toBe(true);
@@ -3886,8 +3890,35 @@ describe("send_agent_prompt MCP tool", () => {
       interrupt: true,
     });
 
-    expect(calls).toEqual([{ agentId: "agent-1", prompt: "stop and do this", mode: "interrupt" }]);
+    expect(calls).toEqual([
+      { agentId: "agent-1", prompt: "stop and do this", mode: "interrupt", unarchive: true },
+    ]);
     expect(spies.agentManager.hasInFlightRun).toHaveBeenCalledWith("agent-1");
+  });
+
+  it("forwards unarchive:false to the coordinator when requested", async () => {
+    const { agentManager, agentStorage, spies } = createTestDeps();
+    spies.agentManager.getAgent.mockReturnValue({ id: "agent-1", lifecycle: "idle" });
+    const { coordinator, calls } = fakeDeferredDelivery("now");
+
+    const server = await createAgentMcpServer({
+      agentManager,
+      agentStorage,
+      deferredDelivery: coordinator,
+      providerSnapshotManager: createOpenCodeManager().manager,
+      logger,
+    });
+    const tool = registeredTool(server, "send_agent_prompt");
+
+    await invokeToolWithParsedInput(tool, {
+      agentId: "agent-1",
+      prompt: "do not revive",
+      unarchive: false,
+    });
+
+    expect(calls).toEqual([
+      { agentId: "agent-1", prompt: "do not revive", mode: "deferred", unarchive: false },
+    ]);
   });
 
   it("returns without waiting when the target is not deliverable (skipped)", async () => {

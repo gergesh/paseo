@@ -43,14 +43,20 @@ interface SentRecord {
   sessionMode?: string;
 }
 
-function makeCoordinator(am: ReturnType<typeof fakeAgentManager>): {
+function makeCoordinator(
+  am: ReturnType<typeof fakeAgentManager>,
+  storedIds: string[] = [],
+): {
   coord: DeferredDeliveryCoordinator;
   sent: SentRecord[];
 } {
   const sent: SentRecord[] = [];
+  const records = new Set(storedIds);
   const coord = createDeferredDeliveryCoordinator({
     agentManager: am as never,
-    agentStorage: {} as never,
+    agentStorage: {
+      get: async (id: string) => (records.has(id) ? ({ id } as never) : null),
+    } as never,
     logger: pino({ level: "silent" }),
     sendPrompt: async (input) => {
       sent.push(
@@ -203,5 +209,31 @@ describe("deferred delivery — deliverPrompt", () => {
     await tick();
     expect(sent).toHaveLength(1);
     expect(sent[0]).toMatchObject({ prompt: "queued mode", sessionMode: "build" });
+  });
+
+  it("revives an archived (not-live) target by default", async () => {
+    const am = fakeAgentManager({}); // bravo not live in the manager…
+    const { coord, sent } = makeCoordinator(am, ["bravo"]); // …but has a stored record
+    const result = await coord.deliverPrompt({ agentId: "bravo", prompt: "wake up" });
+    await tick();
+    expect(result).toEqual({ delivered: "now" });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({ id: "bravo", kind: "prompt", prompt: "wake up" });
+  });
+
+  it("skips an archived target when unarchive is false", async () => {
+    const am = fakeAgentManager({});
+    const { coord, sent } = makeCoordinator(am, ["bravo"]);
+    const result = await coord.deliverPrompt({ agentId: "bravo", prompt: "x", unarchive: false });
+    expect(result).toEqual({ delivered: "skipped" });
+    expect(sent).toEqual([]);
+  });
+
+  it("skips a genuinely-missing target (no stored record)", async () => {
+    const am = fakeAgentManager({});
+    const { coord, sent } = makeCoordinator(am); // no record
+    const result = await coord.deliverPrompt({ agentId: "ghost", prompt: "x" });
+    expect(result).toEqual({ delivered: "skipped" });
+    expect(sent).toEqual([]);
   });
 });

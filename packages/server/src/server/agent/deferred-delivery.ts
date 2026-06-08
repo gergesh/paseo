@@ -19,6 +19,8 @@ export interface DeliverPromptInput {
   mode?: DeliveryMode;
   /** Mode to set on the run that actually executes this prompt. */
   sessionMode?: string;
+  /** Revive an archived target before delivering. Default true. */
+  unarchive?: boolean;
 }
 
 export interface DeferredDeliveryCoordinator {
@@ -37,7 +39,8 @@ export interface DeferredDeliveryCoordinator {
    *   immediately without blocking.
    * - `interrupt` → inject now via the interrupting path, resolve `{ delivered: "now" }`.
    * - `silent` → drop, resolve `{ delivered: "skipped" }`.
-   * - closed/archived target → drop, resolve `{ delivered: "skipped" }`.
+   * - archived target → revived + run when `unarchive` (default true); else dropped.
+   * - closed / genuinely-gone target → drop, resolve `{ delivered: "skipped" }`.
    */
   deliverPrompt(input: DeliverPromptInput): Promise<DeliverResult>;
 }
@@ -51,6 +54,7 @@ interface ChatPending {
 interface QueuedPrompt {
   prompt: AgentPromptInput;
   sessionMode?: string;
+  unarchive: boolean;
 }
 
 /** Per-agent idle-watcher state, shared by chat nudges and queued prompts. */
@@ -63,7 +67,7 @@ interface Watcher {
 /** A single injectable unit: either a chat nudge or a raw queued prompt. */
 type InjectInput =
   | { kind: "chat"; text: string }
-  | { kind: "prompt"; prompt: AgentPromptInput; sessionMode?: string };
+  | { kind: "prompt"; prompt: AgentPromptInput; sessionMode?: string; unarchive: boolean };
 
 export interface CreateDeferredDeliveryCoordinatorParams {
   agentManager: Pick<AgentManager, "getAgent" | "subscribe">;
@@ -89,7 +93,9 @@ export function createDeferredDeliveryCoordinator(
         agentStorage,
         agentId: input.agentId,
         prompt,
-        unarchive: false,
+        // Chat nudges never revive an archived agent; raw prompts honor the
+        // caller's `unarchive` (default true) so send_agent_prompt can wake one.
+        unarchive: input.kind === "prompt" ? input.unarchive : false,
         ...(input.kind === "prompt" && input.sessionMode !== undefined
           ? { sessionMode: input.sessionMode }
           : {}),
@@ -131,7 +137,12 @@ export function createDeferredDeliveryCoordinator(
 
     const next = watcher.prompts.shift();
     if (next) {
-      inject(agentId, { kind: "prompt", prompt: next.prompt, sessionMode: next.sessionMode });
+      inject(agentId, {
+        kind: "prompt",
+        prompt: next.prompt,
+        sessionMode: next.sessionMode,
+        unarchive: next.unarchive,
+      });
     }
 
     if (!hasQueuedWork(watcher)) {
@@ -199,23 +210,33 @@ export function createDeferredDeliveryCoordinator(
       inject(agentId, { kind: "chat", text }); // idle / initializing / error → deliver now
     },
 
-    async deliverPrompt({ agentId, prompt, mode = "deferred", sessionMode }) {
+    async deliverPrompt({ agentId, prompt, mode = "deferred", sessionMode, unarchive = true }) {
       if (mode === "silent") {
         return { delivered: "skipped" };
       }
       const snapshot = agentManager.getAgent(agentId);
-      if (!snapshot || snapshot.lifecycle === "closed") {
+      if (!snapshot) {
+        // Not live: an archived agent is revived + run now (default); anything
+        // genuinely gone is dropped rather than hanging a waiting caller.
+        const record = await agentStorage.get(agentId);
+        if (record && unarchive) {
+          inject(agentId, { kind: "prompt", prompt, sessionMode, unarchive });
+          return { delivered: "now" };
+        }
+        return { delivered: "skipped" };
+      }
+      if (snapshot.lifecycle === "closed") {
         return { delivered: "skipped" };
       }
       if (mode === "interrupt") {
-        inject(agentId, { kind: "prompt", prompt, sessionMode });
+        inject(agentId, { kind: "prompt", prompt, sessionMode, unarchive });
         return { delivered: "now" };
       }
       if (snapshot.lifecycle === "running") {
-        queuePromptOnIdle(agentId, { prompt, sessionMode });
+        queuePromptOnIdle(agentId, { prompt, sessionMode, unarchive });
         return { delivered: "queued" };
       }
-      inject(agentId, { kind: "prompt", prompt, sessionMode }); // idle / initializing / error
+      inject(agentId, { kind: "prompt", prompt, sessionMode, unarchive }); // idle / init / error
       return { delivered: "now" };
     },
   };

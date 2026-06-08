@@ -63,7 +63,6 @@ import {
 } from "./persistence-hooks.js";
 import { ensureAgentLoaded } from "./agent/agent-loading.js";
 import {
-  formatSystemNotificationPrompt,
   sendPromptToAgent,
   waitForAgentRunStartWithTimeout,
   unarchiveAgentState,
@@ -221,6 +220,7 @@ import {
   parseMentionAgentIds,
 } from "./chat/chat-service.js";
 import { notifyChatMentions, prepareChatMentionFanout } from "./chat/chat-mentions.js";
+import type { DeferredDeliveryCoordinator } from "./chat/deferred-delivery.js";
 import { LoopService } from "./loop-service.js";
 import { ScheduleService } from "./schedule/service.js";
 import { execCommand } from "../utils/spawn.js";
@@ -565,6 +565,7 @@ export interface SessionOptions {
   projectRegistry: ProjectRegistry;
   workspaceRegistry: WorkspaceRegistry;
   chatService: FileBackedChatService;
+  deferredDelivery: DeferredDeliveryCoordinator;
   scheduleService: ScheduleService;
   loopService: LoopService;
   checkoutDiffManager: CheckoutDiffManager;
@@ -771,6 +772,7 @@ export class Session {
   private readonly projectRegistry: ProjectRegistry;
   private readonly workspaceRegistry: WorkspaceRegistry;
   private readonly chatService: FileBackedChatService;
+  private readonly deferredDelivery: DeferredDeliveryCoordinator;
   private readonly scheduleService: ScheduleService;
   private readonly loopService: LoopService;
   private readonly checkoutDiffManager: CheckoutDiffManager;
@@ -845,6 +847,7 @@ export class Session {
       projectRegistry,
       workspaceRegistry,
       chatService,
+      deferredDelivery,
       scheduleService,
       loopService,
       checkoutDiffManager,
@@ -894,6 +897,7 @@ export class Session {
     this.projectRegistry = projectRegistry;
     this.workspaceRegistry = workspaceRegistry;
     this.chatService = chatService;
+    this.deferredDelivery = deferredDelivery;
     this.scheduleService = scheduleService;
     this.loopService = loopService;
     this.checkoutDiffManager = checkoutDiffManager;
@@ -8806,14 +8810,9 @@ export class Session {
         prepared: fanout.prepared,
         resolveAgentIdentifier: (identifier) => this.resolveAgentIdentifier(identifier),
         sendAgentMessage: async (agentId, text) => {
-          await sendPromptToAgent({
-            agentManager: this.agentManager,
-            agentStorage: this.agentStorage,
-            agentId,
-            prompt: formatSystemNotificationPrompt(text),
-            unarchive: false,
-            logger: this.sessionLogger,
-          });
+          // Default mention delivery is non-interrupting: deliver at the
+          // recipient's next turn instead of canceling its in-flight work.
+          await this.deferredDelivery.deliver({ agentId, text, mode: "deferred" });
         },
       });
     } catch (error) {

@@ -9,6 +9,10 @@ import type { TerminalManager } from "../terminal/terminal-manager.js";
 import type pino from "pino";
 import type { ProjectRegistry, WorkspaceRegistry } from "./workspace-registry.js";
 import type { FileBackedChatService } from "./chat/chat-service.js";
+import {
+  createDeferredDeliveryCoordinator,
+  type DeferredDeliveryCoordinator,
+} from "./chat/deferred-delivery.js";
 import type { LoopService } from "./loop-service.js";
 import type { ScheduleService } from "./schedule/service.js";
 import type { CheckoutDiffManager, CheckoutDiffMetrics } from "./checkout-diff-manager.js";
@@ -344,6 +348,7 @@ export class VoiceAssistantWebSocketServer {
   private readonly projectRegistry: ProjectRegistry;
   private readonly workspaceRegistry: WorkspaceRegistry;
   private readonly chatService: FileBackedChatService;
+  private readonly deferredDelivery: DeferredDeliveryCoordinator;
   private readonly loopService: LoopService;
   private readonly scheduleService: ScheduleService;
   private readonly checkoutDiffManager: CheckoutDiffManager;
@@ -432,6 +437,7 @@ export class VoiceAssistantWebSocketServer {
       };
     },
     serviceProxyPublicBaseUrl?: string | null,
+    deferredDelivery?: DeferredDeliveryCoordinator,
   ) {
     this.logger = logger.child({ module: "websocket-server" });
     this.serverId = serverId;
@@ -451,6 +457,16 @@ export class VoiceAssistantWebSocketServer {
       checkoutDiffManager,
     });
     this.chatService = requiredServices.chatService;
+    // The daemon constructs one coordinator per process (daemon-scoped) and
+    // passes it in; fall back to a locally constructed one for tests/callers
+    // that don't provide one.
+    this.deferredDelivery =
+      deferredDelivery ??
+      createDeferredDeliveryCoordinator({
+        agentManager: this.agentManager,
+        agentStorage: this.agentStorage,
+        logger: this.logger,
+      });
     this.loopService = requiredServices.loopService;
     this.scheduleService = requiredServices.scheduleService;
     this.checkoutDiffManager = requiredServices.checkoutDiffManager;
@@ -873,6 +889,7 @@ export class VoiceAssistantWebSocketServer {
       projectRegistry: this.projectRegistry,
       workspaceRegistry: this.workspaceRegistry,
       chatService: this.chatService,
+      deferredDelivery: this.deferredDelivery,
       loopService: this.loopService,
       scheduleService: this.scheduleService,
       checkoutDiffManager: this.checkoutDiffManager,

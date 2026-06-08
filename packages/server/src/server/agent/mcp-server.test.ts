@@ -34,7 +34,8 @@ import type { CreatePaseoWorktreeWorkflowFn } from "../worktree-session.js";
 import { WorkspaceGitServiceImpl } from "../workspace-git-service.js";
 import type { GitHubService } from "../../services/github-service.js";
 import type { TerminalManager } from "../../terminal/terminal-manager.js";
-import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
+import { JJ_WORKSPACE_LABEL, PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
+import { runJjCommand } from "../../utils/jj.js";
 
 const REPO_CWD = resolvePath("/tmp/repo");
 const TARGET_CWD = resolvePath("/tmp/target");
@@ -2108,6 +2109,79 @@ describe("create_agent MCP tool", () => {
       undefined,
       expect.any(Object),
     );
+  });
+
+  it("returns workspaceName and tags the agent when create_agent provisions a jj workspace", async () => {
+    const { agentManager, agentStorage, spies } = createTestDeps();
+    const tempDir = await mkdtemp(join(tmpdir(), "paseo-mcp-jj-worktree-"));
+    const repoDir = join(tempDir, "repo");
+    const paseoHome = join(tempDir, ".paseo");
+    const broadcasts: string[] = [];
+
+    try {
+      execFileSync("git", ["init", "-b", "main", repoDir], { stdio: "pipe" });
+      execFileSync("git", ["config", "user.email", "test@example.com"], {
+        cwd: repoDir,
+        stdio: "pipe",
+      });
+      execFileSync("git", ["config", "user.name", "Test"], { cwd: repoDir, stdio: "pipe" });
+      execFileSync("git", ["config", "commit.gpgsign", "false"], {
+        cwd: repoDir,
+        stdio: "pipe",
+      });
+      await writeFile(join(repoDir, "README.md"), "hello\n");
+      execFileSync("git", ["add", "README.md"], { cwd: repoDir, stdio: "pipe" });
+      execFileSync("git", ["commit", "-m", "init"], { cwd: repoDir, stdio: "pipe" });
+      await runJjCommand(["git", "init", "--colocate"], { cwd: repoDir });
+
+      // Echo the labels passed at create-time onto the returned snapshot so the
+      // handler can surface the jj-workspace label as structured output.
+      spies.agentManager.createAgent.mockImplementation(
+        async (
+          config: { cwd: string },
+          _workspace: unknown,
+          createOptions?: { labels?: Record<string, string> },
+        ) => ({
+          id: "agent-jj-workspace",
+          cwd: config.cwd,
+          lifecycle: "idle",
+          currentModeId: null,
+          availableModes: [],
+          labels: createOptions?.labels ?? {},
+          config: { title: "Jj workspace agent" },
+        }),
+      );
+
+      const server = await createAgentMcpServer({
+        agentManager,
+        agentStorage,
+        providerSnapshotManager: createOpenCodeManager().manager,
+        paseoHome,
+        createPaseoWorktree: createPaseoWorktreeForMcpTest({ paseoHome, broadcasts }),
+        logger,
+      });
+      const tool = registeredTool(server, "create_agent");
+      const response = await tool.handler({
+        cwd: repoDir,
+        title: "Jj workspace agent",
+        provider: "codex/gpt-5.4",
+        initialPrompt: "Do work",
+        worktreeName: "tidy-newt",
+        baseBranch: "main",
+        background: true,
+      });
+
+      const workspaceName = response.structuredContent.workspaceName;
+      expect(typeof workspaceName).toBe("string");
+      expect((workspaceName as string).length).toBeGreaterThan(0);
+
+      const createOptions = spies.agentManager.createAgent.mock.calls[0][2] as {
+        labels?: Record<string, string>;
+      };
+      expect(createOptions.labels?.[JJ_WORKSPACE_LABEL]).toBe(workspaceName);
+    } finally {
+      await rm(tempDir, { recursive: true, force: true });
+    }
   });
 });
 

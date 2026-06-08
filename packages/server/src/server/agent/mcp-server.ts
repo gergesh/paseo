@@ -35,6 +35,7 @@ import {
 } from "../paseo-worktree-archive-service.js";
 import { WaitForAgentTracker } from "./wait-for-agent-tracker.js";
 import { createAgentCommand } from "./create-agent/create.js";
+import { JJ_WORKSPACE_LABEL } from "@getpaseo/protocol/agent-labels";
 import type { VoiceCallerContext, VoiceSpeakHandler } from "../voice-types.js";
 import { expandUserPath, isSameOrDescendantPath, resolvePathFromBase } from "../path-utils.js";
 import type { TerminalManager } from "../../terminal/terminal-manager.js";
@@ -892,6 +893,9 @@ export async function createAgentMcpServer(options: AgentMcpServerOptions): Prom
         lastMessage: z.string().nullable().optional(),
         permission: AgentPermissionRequestPayloadSchema.nullable().optional(),
         guidance: z.string().optional(),
+        // Present only when the agent was provisioned into a jj workspace. The
+        // orchestrator references the workspace head as the revset `"<name>@"`.
+        workspaceName: z.string().optional(),
       },
     },
     async (args: unknown) => {
@@ -951,6 +955,7 @@ export async function createAgentMcpServer(options: AgentMcpServerOptions): Prom
           });
 
           const liveSnapshot = agentManager.getAgent(snapshot.id) ?? snapshot;
+          const workspaceName = liveSnapshot.labels?.[JJ_WORKSPACE_LABEL];
           const responseData = {
             agentId: snapshot.id,
             type: snapshot.provider,
@@ -960,6 +965,7 @@ export async function createAgentMcpServer(options: AgentMcpServerOptions): Prom
             availableModes: liveSnapshot.availableModes,
             lastMessage: result.lastMessage,
             permission: sanitizePermissionRequest(result.permission),
+            ...(workspaceName ? { workspaceName } : {}),
           };
           const validJson = ensureValidJson(responseData);
 
@@ -980,6 +986,7 @@ export async function createAgentMcpServer(options: AgentMcpServerOptions): Prom
         callerAgentId && notifyOnFinish && initialPromptStarted
           ? "You will get notified when the created agent finishes, errors, or needs permission. Do not call wait_for_agent or poll for status; continue with other work until the notification arrives."
           : undefined;
+      const workspaceName = currentSnapshot.labels?.[JJ_WORKSPACE_LABEL];
       const response = {
         content: [],
         structuredContent: ensureValidJson({
@@ -992,6 +999,7 @@ export async function createAgentMcpServer(options: AgentMcpServerOptions): Prom
           lastMessage: null,
           permission: null,
           ...(guidance ? { guidance } : {}),
+          ...(workspaceName ? { workspaceName } : {}),
         }),
       };
       return response;

@@ -1,6 +1,6 @@
 import type { Logger } from "pino";
 
-import { PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
+import { JJ_WORKSPACE_LABEL, PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import type { TerminalManager } from "../../../terminal/terminal-manager.js";
 import type { CreatePaseoWorktreeInput } from "../../paseo-worktree-service.js";
 import { expandUserPath, resolvePathFromBase } from "../../path-utils.js";
@@ -107,6 +107,8 @@ export interface CreateAgentFromMcpInput {
     refName?: string;
     action?: "branch-off" | "checkout";
     githubPrNumber?: number;
+    /** jj-only: explicit base revset for the new workspace's @ (default trunk()). Ignored by git. */
+    base?: string;
   };
 }
 
@@ -250,7 +252,7 @@ async function resolveMcpCreateAgent(
         allowCustomCwd: input.callerContext?.allowCustomCwd ?? true,
       })
     : expandUserPath(input.cwd ?? process.cwd());
-  const { resolvedCwd, setupContinuation } = await resolveMcpCwd({
+  const { resolvedCwd, workspaceName, setupContinuation } = await resolveMcpCwd({
     dependencies,
     cwd,
     worktree: input.worktree,
@@ -271,7 +273,7 @@ async function resolveMcpCreateAgent(
     callerAgentId: input.callerAgentId,
     detached: input.detached ?? false,
     childAgentDefaultLabels: input.callerContext?.childAgentDefaultLabels,
-    labels: input.labels,
+    labels: workspaceName ? { ...input.labels, [JJ_WORKSPACE_LABEL]: workspaceName } : input.labels,
   });
 
   const trimmedPrompt = input.initialPrompt.trim();
@@ -398,7 +400,11 @@ async function resolveMcpCwd(params: {
   cwd: string;
   initialPrompt: string;
   worktree: CreateAgentFromMcpInput["worktree"];
-}): Promise<{ resolvedCwd: string; setupContinuation?: AgentWorktreeSetupContinuation }> {
+}): Promise<{
+  resolvedCwd: string;
+  workspaceName?: string;
+  setupContinuation?: AgentWorktreeSetupContinuation;
+}> {
   const { dependencies, worktree } = params;
   if (!worktree) {
     return { resolvedCwd: params.cwd };
@@ -426,6 +432,8 @@ async function resolveMcpCwd(params: {
       refName: worktree.refName,
       action: worktree.action,
       githubPrNumber: worktree.githubPrNumber,
+      // jj-only: explicit base revset (default trunk()). The git path ignores it.
+      ...(worktree.base ? { baseRevset: worktree.base } : {}),
       ...(params.initialPrompt ? { firstAgentContext: { prompt: params.initialPrompt } } : {}),
       runSetup: false,
       paseoHome: dependencies.paseoHome,
@@ -453,6 +461,7 @@ async function resolveMcpCwd(params: {
   });
   return {
     resolvedCwd: createdWorktree.worktree.worktreePath,
+    workspaceName: createdWorktree.worktree.workspaceName,
     setupContinuation: createdWorktree.setupContinuation,
   };
 }

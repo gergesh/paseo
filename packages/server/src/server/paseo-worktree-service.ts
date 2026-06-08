@@ -185,6 +185,14 @@ function maybeMarkFirstAgentBranchAutoNameEligible(options: {
     return;
   }
 
+  // The first-agent branch auto-name optimization is git-branch-specific and
+  // stores its metadata under the worktree's git dir. jj workspaces (signalled by
+  // workspaceName) have no `.git` and use optional bookmarks instead of branches,
+  // so this step does not apply to them.
+  if (createdWorktree.worktree.workspaceName) {
+    return;
+  }
+
   writePaseoWorktreeFirstAgentBranchAutoNameMetadata(createdWorktree.worktree.worktreePath, {
     placeholderBranchName: createdWorktree.worktree.branchName,
   });

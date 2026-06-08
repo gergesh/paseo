@@ -212,3 +212,48 @@ describe("resolveDmRoom", () => {
     expect((await svc.listRooms()).filter((r) => r.name === "dm:alpha+bravo")).toHaveLength(1);
   });
 });
+
+describe("listInbox", () => {
+  let home: string;
+  beforeEach(async () => {
+    home = await mkdtemp(path.join(tmpdir(), "paseo-chat-"));
+  });
+  afterEach(async () => {
+    await rm(home, { recursive: true, force: true });
+  });
+
+  it("returns only messages addressed to me, across rooms, excluding my own", async () => {
+    const svc = makeService(home);
+    await svc.createRoom({ name: "general" });
+    await svc.createRoom({ name: "random" });
+    await svc.dispatchMessage({
+      room: "general",
+      authorAgentId: "alpha",
+      body: "hey @bravo look here",
+    });
+    await svc.dispatchMessage({ room: "random", authorAgentId: "carol", body: "@bravo and again" });
+    await svc.dispatchMessage({ room: "general", authorAgentId: "alpha", body: "no mention here" });
+    await svc.dispatchMessage({
+      room: "general",
+      authorAgentId: "bravo",
+      body: "@bravo self mention ignored",
+    });
+    const dm = await svc.resolveDmRoom("alpha", "bravo");
+    await svc.dispatchMessage({ room: dm.id, authorAgentId: "alpha", body: "private hello" });
+
+    const inbox = await svc.listInbox({ agentId: "bravo" });
+    const bodies = inbox.map((m) => m.body);
+    expect(bodies).toEqual(["hey @bravo look here", "@bravo and again", "private hello"]);
+  });
+
+  it("filters by since", async () => {
+    const svc = makeService(home);
+    await svc.createRoom({ name: "general" });
+    await svc.dispatchMessage({ room: "general", authorAgentId: "alpha", body: "@bravo first" });
+    const mark = new Date().toISOString();
+    await new Promise((r) => setTimeout(r, 5));
+    await svc.dispatchMessage({ room: "general", authorAgentId: "alpha", body: "@bravo second" });
+    const inbox = await svc.listInbox({ agentId: "bravo", since: mark });
+    expect(inbox.map((m) => m.body)).toEqual(["@bravo second"]);
+  });
+});

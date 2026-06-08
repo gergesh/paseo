@@ -12,7 +12,7 @@ import {
   type ChatRoom,
   type ChatRoomDetail,
 } from "@getpaseo/protocol/chat/types";
-import { dmRoomName } from "./dm-room.js";
+import { dmRoomName, isAddressedTo } from "./dm-room.js";
 
 const ChatStorePayloadSchema = z.object({
   rooms: z.array(ChatRoomSchema),
@@ -117,6 +117,7 @@ export class FileBackedChatService {
   private readonly messagesByRoomId = new Map<string, ChatMessage[]>();
   private persistQueue: Promise<void> = Promise.resolve();
   private readonly waitersByRoomId = new Map<string, Set<Waiter>>();
+  private readonly readCursors = new Map<string, string>();
 
   constructor(options: { paseoHome: string; logger: pino.Logger }) {
     this.filePath = path.join(options.paseoHome, "chat", "rooms.json");
@@ -168,6 +169,40 @@ export class FileBackedChatService {
       return this.toRoomDetail(existing);
     }
     return this.createRoom({ name, purpose: "Direct messages" });
+  }
+
+  async listInbox(input: {
+    agentId: string;
+    since?: string;
+    limit?: number;
+    unreadOnly?: boolean;
+  }): Promise<ChatMessage[]> {
+    await this.load();
+    const agentId = input.agentId.trim();
+    const since = trimToNull(input.since);
+    const cursor = input.unreadOnly ? (this.readCursors.get(agentId) ?? null) : null;
+    const matched: ChatMessage[] = [];
+    for (const [roomId, messages] of this.messagesByRoomId) {
+      const room = this.rooms.get(roomId);
+      if (!room) {
+        continue;
+      }
+      for (const message of messages) {
+        if (!isAddressedTo(message, room.name, agentId)) {
+          continue;
+        }
+        if (since && message.createdAt < since) {
+          continue;
+        }
+        if (cursor && message.createdAt <= cursor) {
+          continue;
+        }
+        matched.push(message);
+      }
+    }
+    matched.sort((left, right) => left.createdAt.localeCompare(right.createdAt));
+    const limit = this.normalizeLimit(input.limit);
+    return limit === 0 || matched.length <= limit ? matched : matched.slice(matched.length - limit);
   }
 
   async inspectRoom(input: InspectChatRoomInput): Promise<InspectChatRoomResult> {
